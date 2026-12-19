@@ -369,23 +369,37 @@ async function openQuestionForm(sid) {
       $("close-qmodal").onclick = () => modal.classList.add("hidden");
       return;
     }
-    modal.innerHTML = `<h3 style="margin-top:0">Questions for session ${escapeHtml(sid)}</h3>` +
-      qs.map((q) =>
-        `<div class="row" style="margin-bottom:8px"><label style="font-weight:600;min-width:180px">${escapeHtml(q.id)}: ${escapeHtml(q.text)}</label>` +
-        `<input data-q="${escapeHtml(q.id)}" placeholder="Your answer…" style="flex:1"></div>`).join("") +
-      `<div class="row" style="margin-top:12px"><button class="primary" id="submit-spec-answers">Send answers</button>` +
-      `<button class="ghost" id="cancel-spec-answers">Cancel</button></div>`;
+    const formWrap = domEl("div");
+    formWrap.appendChild(domEl("h3", { style: "margin-top:0" }, `Questions for session ${sid}`));
+    qs.forEach((q) => {
+      const inp = domEl("input", { "data-q": q.id, placeholder: "Your answer…" });
+      const ydBtn = domEl("button", { type: "button", class: "ghost", "data-you-decide": q.id }, "You decide");
+      ydBtn.addEventListener("click", () => { inp.value = YOU_DECIDE_ANSWER; inp.focus(); });
+      formWrap.appendChild(domEl("div", { class: "q-row" },
+        domEl("label", {}, `${q.id}: ${q.text}`),
+        inp,
+        ydBtn,
+      ));
+    });
+    const sendBtn = domEl("button", { type: "button", class: "primary", id: "submit-spec-answers" }, "Send answers");
+    const cancelBtn = domEl("button", { type: "button", class: "ghost", id: "cancel-spec-answers" }, "Cancel");
+    formWrap.appendChild(domEl("div", { class: "row", style: "margin-top:12px" }, sendBtn, cancelBtn));
+    modal.replaceChildren(formWrap);
 
-    $("cancel-spec-answers").onclick = () => modal.classList.add("hidden");
-    $("submit-spec-answers").onclick = async () => {
+    cancelBtn.onclick = () => modal.classList.add("hidden");
+    sendBtn.onclick = async () => {
       const answers = [...modal.querySelectorAll("[data-q]")]
-        .map((inp) => ({ id: inp.dataset.q, answer: inp.value }))
+        .map((inp) => ({ id: inp.dataset.q, answer: inp.value.trim() }))
         .filter((a) => a.answer);
       if (!answers.length) return;
-      await fetch(`/sessions/${encodeURIComponent(sid)}/answers`, {
+      const resp = await fetch(`/sessions/${encodeURIComponent(sid)}/answers`, {
         method: "POST", headers: { "Content-Type": "application/json", ...headers() },
         body: JSON.stringify({ answers }),
       });
+      if (!resp.ok) {
+        showError(`Submit answers failed (${resp.status})`);
+        return;
+      }
       modal.classList.add("hidden");
       await refreshSpecs();
     };
@@ -410,22 +424,52 @@ async function viewSpec(sid) {
     state.specCache[sid] = d;
     const v = $("spec-viewer");
     v.classList.remove("hidden");
-    const tabs = ["master_spec", "assumptions", "sub_specs", "contract"];
-    v.innerHTML =
-      `<div class="card"><h2>Session ${escapeHtml(sid)} — v${d.version} (${escapeHtml(d.status)})</h2>
-       <div class="row">${tabs.map((t) => `<button class="ghost" data-tab="${t}">${t}</button>`).join("")}
-       <a class="ghost" href="/sessions/${encodeURIComponent(sid)}/export?format=markdown" target="_blank">Markdown</a>
-       <a class="ghost" href="/sessions/${encodeURIComponent(sid)}/export?format=openapi" target="_blank">openapi.yaml</a></div>
-       <div id="tab-body"></div>
-       <div class="muted" id="diff-line"></div></div>`;
-    v.querySelectorAll("[data-tab]").forEach((b) =>
-      b.addEventListener("click", () => renderSpecTab(sid, b.dataset.tab)));
+    const tabs = [
+      { id: "master_spec", label: "master_spec" },
+      { id: "assumptions", label: "assumptions" },
+      { id: "sub_specs", label: "sub_specs" },
+      { id: "contract", label: "contract" },
+    ];
+    if (d.speech && typeof d.speech === "object") {
+      tabs.push(
+        { id: "bdd_tests", label: "BDD tests" },
+        { id: "diagrams", label: "Diagrams" },
+        { id: "build_pack", label: "Build pack" },
+      );
+    }
+    const card = domEl("div", { class: "card" });
+    card.appendChild(domEl("h2", {}, `Session ${sid} — v${d.version} (${d.status})`));
+    const tabRow = domEl("div", { class: "row spec-tabs" });
+    tabs.forEach((t) => {
+      const btn = domEl("button", { type: "button", class: "ghost spec-tab-btn", "data-tab": t.id }, t.label);
+      btn.addEventListener("click", () => {
+        tabRow.querySelectorAll(".spec-tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        renderSpecTab(sid, t.id);
+      });
+      tabRow.appendChild(btn);
+    });
+    tabRow.appendChild(domEl("a", {
+      class: "ghost",
+      href: `/sessions/${encodeURIComponent(sid)}/export?format=markdown`,
+      target: "_blank", rel: "noopener",
+    }, "Markdown"));
+    tabRow.appendChild(domEl("a", {
+      class: "ghost",
+      href: `/sessions/${encodeURIComponent(sid)}/export?format=openapi`,
+      target: "_blank", rel: "noopener",
+    }, "openapi.yaml"));
+    card.appendChild(tabRow);
+    card.appendChild(domEl("div", { id: "tab-body" }));
+    card.appendChild(domEl("div", { class: "muted", id: "diff-line" }));
+    v.replaceChildren(card);
     if (d.diff_from_previous) {
       $("diff-line").textContent =
         `diff v${d.diff_from_previous.from}→v${d.diff_from_previous.to}: ` +
         (d.diff_from_previous.breaking ? "BREAKING CHANGES: " : "") +
         d.diff_from_previous.changes.map((c) => c.kind).join(", ");
     }
+    const firstBtn = tabRow.querySelector('[data-tab="master_spec"]');
+    if (firstBtn) firstBtn.classList.add("active");
     renderSpecTab(sid, "master_spec");
   } catch (e) { showError("Spec view failed: " + e.message); }
 }
@@ -457,9 +501,699 @@ function renderSpecTab(sid, tab) {
     el.innerHTML = `<table><thead><tr><th>method</th><th>path</th><th>operationId</th></tr></thead><tbody>` +
       ops.map((o) => `<tr><td>${escapeHtml(o.method)}</td><td>${escapeHtml(o.path)}</td><td>${escapeHtml(o.op)}</td></tr>`).join("") +
       `</tbody></table>
-      <div class="row"><a class="ghost" href="/sessions/${encodeURIComponent(sid)}/sessions/${encodeURIComponent(sid)}/openapi.yaml?format=openapi" hidden></a>
-      <a class="ghost" href="/ui/api/sessions/${encodeURIComponent(sid)}/openapi.yaml" target="_blank">openapi.yaml</a></div>`;
+      <div class="row"><a class="ghost" href="/ui/api/sessions/${encodeURIComponent(sid)}/openapi.yaml" target="_blank">openapi.yaml</a></div>`;
+  } else if (tab === "bdd_tests") {
+    renderBddTestsTab(el, d.speech);
+  } else if (tab === "diagrams") {
+    renderDiagramsTab(el, d.speech);
+  } else if (tab === "build_pack") {
+    renderBuildPackTab(el, d.speech);
   }
+}
+
+/* ---------- speech-to-spec (WP23, safe DOM only — zero innerHTML) ---------- */
+const TRANSCRIPT_MIN_CHARS = 80;
+const TRANSCRIPT_MAX_CHARS = 12000;
+const PENALTY_HIGH = 15;
+const PENALTY_MEDIUM = 8;
+const PENALTY_MISSING = 4;
+const YOU_DECIDE_ANSWER = "You decide (use the conservative default)";
+// Pinned CDN exception to WP9 no-CDN rule; documented in docs/log.md and docs/STATUS.md.
+const MERMAID_CDN_URL = "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js";
+const BUILD_PACK_ORDER = ["antigravity", "cursor", "claude"];
+
+const speechState = {
+  inputMode: "idea",
+  lastLint: null,
+  lastTranscript: "",
+  previewAnswers: {},
+  mermaidPromise: null,
+  diagramSeq: 0,
+};
+
+function domEl(tag, attrs, ...children) {
+  const e = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === null || v === undefined || v === false) continue;
+      e.setAttribute(k, v === true ? "" : String(v));
+    }
+  }
+  for (const child of children) {
+    if (child === null || child === undefined || child === false) continue;
+    if (typeof child === "string" || typeof child === "number") {
+      e.appendChild(document.createTextNode(String(child)));
+    } else if (Array.isArray(child)) {
+      child.forEach((c) => {
+        if (c === null || c === undefined || c === false) return;
+        e.appendChild(typeof c === "string" || typeof c === "number"
+          ? document.createTextNode(String(c)) : c);
+      });
+    } else {
+      e.appendChild(child);
+    }
+  }
+  return e;
+}
+
+function copyRawText(text, btn) {
+  const done = () => {
+    if (!btn) return;
+    btn.textContent = "Copied";
+    setTimeout(() => { btn.textContent = "Copy"; }, 900);
+  };
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopyText(text, done));
+    return;
+  }
+  fallbackCopyText(text, done);
+}
+
+function fallbackCopyText(text, done) {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.left = "-9999px";
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand("copy"); } finally { document.body.removeChild(ta); }
+  done();
+}
+
+function transcriptLengthStatus(text) {
+  const length = String(text || "").trim().length;
+  if (length === 0) {
+    return { length, ok: false, cls: "warn", message: `0 / ${num(TRANSCRIPT_MAX_CHARS)} chars (min ${TRANSCRIPT_MIN_CHARS})` };
+  }
+  if (length < TRANSCRIPT_MIN_CHARS) {
+    return {
+      length, ok: false, cls: "bad",
+      message: `${num(length)} / ${num(TRANSCRIPT_MAX_CHARS)} chars (${TRANSCRIPT_MIN_CHARS - length} more needed)`,
+    };
+  }
+  if (length > TRANSCRIPT_MAX_CHARS) {
+    return {
+      length, ok: false, cls: "bad",
+      message: `${num(length)} / ${num(TRANSCRIPT_MAX_CHARS)} chars (${num(length - TRANSCRIPT_MAX_CHARS)} over max)`,
+    };
+  }
+  return { length, ok: true, cls: "ok", message: `${num(length)} / ${num(TRANSCRIPT_MAX_CHARS)} chars (ready)` };
+}
+
+const CUE_PATTERN = /\b(actually wait|scratch that|instead|wait|no login|must not|must|never|without|only|offline|local browser storage|local storage|no backend|private|anonymous|deadline|budget|free)\b/gi;
+const CORRECTION_CUES = new Set(["actually wait", "scratch that", "instead", "wait"]);
+
+function highlightTranscriptSegments(text) {
+  const src = String(text || "");
+  const segments = [];
+  let constraints = 0;
+  let corrections = 0;
+  let lastIdx = 0;
+  CUE_PATTERN.lastIndex = 0;
+  let m;
+  while ((m = CUE_PATTERN.exec(src)) !== null) {
+    if (m.index > lastIdx) {
+      segments.push({ text: src.slice(lastIdx, m.index), kind: "plain" });
+    }
+    const phrase = m[0];
+    const kind = CORRECTION_CUES.has(phrase.toLowerCase()) ? "correction" : "constraint";
+    if (kind === "correction") corrections += 1;
+    else constraints += 1;
+    segments.push({ text: phrase, kind });
+    lastIdx = m.index + phrase.length;
+  }
+  if (lastIdx < src.length) {
+    segments.push({ text: src.slice(lastIdx), kind: "plain" });
+  }
+  return { segments, constraints, corrections };
+}
+
+function isYouDecideAnswer(answer) {
+  return typeof answer === "string" && answer.trim().toLowerCase() === YOU_DECIDE_ANSWER.toLowerCase();
+}
+
+function calculateReadinessClient(lint, answers) {
+  const contradictions = (lint && lint.contradictions) || [];
+  const missing = (lint && lint.missing_decisions) || [];
+  const questions = (lint && lint.questions) || [];
+  const ans = answers || {};
+
+  const penaltyOf = (c) => (c.severity === "high" ? PENALTY_HIGH : PENALTY_MEDIUM);
+  const unansweredFactor = (findingId) => {
+    const tied = questions.filter((q) => (q.relates_to || []).includes(findingId));
+    if (!tied.length) return 1.0;
+    let total = 0.0;
+    for (const q of tied) {
+      const a = ans[q.id];
+      if (isYouDecideAnswer(a)) total += 0.5;
+      else if (a && String(a).trim()) total += 0.0;
+      else total += 1.0;
+    }
+    return total / tied.length;
+  };
+
+  const baselinePenalty = contradictions.reduce((sum, c) => sum + penaltyOf(c), 0)
+    + missing.length * PENALTY_MISSING;
+  const currentPenalty = contradictions.reduce((sum, c) => sum + penaltyOf(c) * unansweredFactor(c.id), 0)
+    + missing.reduce((sum, m) => sum + PENALTY_MISSING * unansweredFactor(m.id), 0);
+  const clamped = Math.max(0, Math.min(100, 100 - currentPenalty));
+  return {
+    baseline: Math.max(0, 100 - baselinePenalty),
+    current: Math.floor(clamped + 0.5),
+  };
+}
+
+function lintErrorMessage(status, detail) {
+  if (status === 401) return "Unauthorized (401): save a valid Bearer token in the sidebar and retry.";
+  if (status === 422) return detail ? `Invalid transcript (422): ${detail}` : "Invalid transcript (422): check length (80–12,000 characters).";
+  if (status === 429) return "Rate limit reached (429): wait a moment and try again.";
+  if (status === 502) return detail ? `Lint gateway error (502): ${detail}` : "Lint gateway error (502): upstream model failed.";
+  if (status >= 400) return detail ? `Lint failed (${status}): ${detail}` : `Lint failed (${status}).`;
+  return detail ? `Lint failed: ${detail}` : "Lint request failed — check network connection.";
+}
+
+function readinessGaugeSvg(current, baseline, w = 220, h = 135) {
+  const score = Math.max(0, Math.min(100, Math.round(Number(current) || 0)));
+  const base = Math.max(0, Math.min(100, Math.round(Number(baseline) || 0)));
+  const svg = svgFrame(w, h);
+  svg.setAttribute("aria-label", `Readiness score ${score} out of 100 (baseline ${base})`);
+  const titleEl = svgEl("title", {});
+  titleEl.textContent = `Readiness score ${score}/100 (baseline ${base}/100)`;
+  svg.appendChild(titleEl);
+
+  const cx = w / 2;
+  const cy = h - 22;
+  const r = 76;
+  const arcLen = Math.PI * r;
+  const arcD = `M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`;
+  const color = score >= 80 ? "var(--accent2)" : score >= 50 ? "var(--warn)" : "var(--danger)";
+
+  svg.appendChild(svgEl("path", {
+    d: arcD, fill: "none", stroke: "var(--line-strong)",
+    "stroke-width": 14, "stroke-linecap": "round",
+  }));
+  svg.appendChild(svgEl("path", {
+    d: arcD, fill: "none", stroke: color,
+    "stroke-width": 14, "stroke-linecap": "round",
+    "stroke-dasharray": `${(arcLen * score) / 100} ${arcLen}`,
+  }));
+
+  // Baseline tick mark
+  const bAngle = Math.PI - (base / 100) * Math.PI;
+  const tx1 = cx + (r - 11) * Math.cos(bAngle);
+  const ty1 = cy - (r - 11) * Math.sin(bAngle);
+  const tx2 = cx + (r + 11) * Math.cos(bAngle);
+  const ty2 = cy - (r + 11) * Math.sin(bAngle);
+  svg.appendChild(svgEl("line", {
+    x1: tx1.toFixed(1), y1: ty1.toFixed(1), x2: tx2.toFixed(1), y2: ty2.toFixed(1),
+    stroke: "var(--text)", "stroke-width": 2,
+  }));
+
+  const valText = svgEl("text", {
+    x: cx, y: cy - 18, "text-anchor": "middle",
+    fill: "var(--text)", "font-size": 32, "font-weight": 800,
+  });
+  valText.textContent = String(score);
+  svg.appendChild(valText);
+
+  const subText = svgEl("text", {
+    x: cx, y: cy + 2, "text-anchor": "middle",
+    fill: "var(--muted)", "font-size": 11,
+  });
+  subText.textContent = `/ 100 · baseline ${base}`;
+  svg.appendChild(subText);
+
+  const loText = svgEl("text", { x: cx - r, y: cy + 16, "text-anchor": "middle", fill: "var(--muted)", "font-size": 10 });
+  loText.textContent = "0";
+  svg.appendChild(loText);
+  const hiText = svgEl("text", { x: cx + r, y: cy + 16, "text-anchor": "middle", fill: "var(--muted)", "font-size": 10 });
+  hiText.textContent = "100";
+  svg.appendChild(hiText);
+  return svg;
+}
+
+function setInputMode(mode) {
+  speechState.inputMode = mode === "transcript" ? "transcript" : "idea";
+  const isTr = speechState.inputMode === "transcript";
+  const ideaBtn = $("mode-idea-btn");
+  const trBtn = $("mode-transcript-btn");
+  const ideaPanel = $("newspec-idea-panel");
+  const trPanel = $("newspec-transcript-panel");
+  if (ideaBtn) { ideaBtn.classList.toggle("active", !isTr); ideaBtn.setAttribute("aria-selected", String(!isTr)); }
+  if (trBtn) { trBtn.classList.toggle("active", isTr); trBtn.setAttribute("aria-selected", String(isTr)); }
+  if (ideaPanel) ideaPanel.classList.toggle("hidden", isTr);
+  if (trPanel) trPanel.classList.toggle("hidden", !isTr);
+}
+
+function updateTranscriptPreview() {
+  const ta = $("transcript-input");
+  const countEl = $("transcript-char-count");
+  const cueEl = $("transcript-cue-summary");
+  const hlEl = $("transcript-highlights");
+  if (!ta || !countEl) return;
+  const status = transcriptLengthStatus(ta.value);
+  countEl.textContent = status.message;
+  countEl.className = "char-count " + status.cls;
+  ta.setAttribute("aria-invalid", status.length > 0 && !status.ok ? "true" : "false");
+
+  if (!cueEl || !hlEl) return;
+  if (!ta.value.trim()) {
+    cueEl.textContent = "No cues detected yet.";
+    hlEl.classList.add("hidden");
+    hlEl.replaceChildren();
+    return;
+  }
+  const { segments, constraints, corrections } = highlightTranscriptSegments(ta.value);
+  cueEl.textContent = `${constraints} constraint cue${constraints === 1 ? "" : "s"} · ${corrections} self-correction cue${corrections === 1 ? "" : "s"}`;
+  if (constraints === 0 && corrections === 0) {
+    hlEl.classList.add("hidden");
+    hlEl.replaceChildren();
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  const limit = 2500;
+  let emitted = 0;
+  for (const seg of segments) {
+    if (emitted >= limit) break;
+    const chunk = seg.text.slice(0, limit - emitted);
+    emitted += chunk.length;
+    if (seg.kind === "constraint") {
+      frag.appendChild(domEl("mark", { class: "hl-constraint" }, chunk));
+    } else if (seg.kind === "correction") {
+      frag.appendChild(domEl("mark", { class: "hl-correction" }, chunk));
+    } else {
+      frag.appendChild(document.createTextNode(chunk));
+    }
+  }
+  if (ta.value.length > limit) {
+    frag.appendChild(domEl("span", { class: "muted" }, " … (highlight preview truncated)"));
+  }
+  hlEl.replaceChildren(frag);
+  hlEl.classList.remove("hidden");
+}
+
+function showLintError(msg) {
+  const el = $("lint-error");
+  if (el) {
+    el.textContent = msg;
+    el.classList.remove("hidden");
+  }
+  showError(msg);
+}
+
+function clearLintError() {
+  const el = $("lint-error");
+  if (el) {
+    el.textContent = "";
+    el.classList.add("hidden");
+  }
+}
+
+function isFindingAddressed(findingId, questions, answers) {
+  const tied = (questions || []).filter((q) => (q.relates_to || []).includes(findingId));
+  if (!tied.length) return "open";
+  const allAnswered = tied.every((q) => answers[q.id] && String(answers[q.id]).trim());
+  if (!allAnswered) return "open";
+  return tied.some((q) => isYouDecideAnswer(answers[q.id])) ? "delegated" : "resolved";
+}
+
+function renderLintResults() {
+  const container = $("transcript-lint-results");
+  const lint = speechState.lastLint;
+  if (!container || !lint) return;
+  container.classList.remove("hidden");
+
+  const score = calculateReadinessClient(lint, speechState.previewAnswers);
+  const top = domEl("div", { class: "lint-top" });
+
+  const gaugeWrap = domEl("div", { class: "gauge-wrap" },
+    readinessGaugeSvg(score.current, score.baseline),
+    domEl("div", { class: "gauge-caption" },
+      score.current === score.baseline
+        ? "Spec readiness (before answers)"
+        : `Readiness moved ${score.baseline} → ${score.current}`),
+  );
+  top.appendChild(gaugeWrap);
+
+  const summaryBox = domEl("div", {},
+    domEl("h3", { style: "margin-top:0" }, "Lint summary"),
+    domEl("p", { style: "margin:4px 0 8px" }, lint.summary || "No summary returned."),
+  );
+  const constraints = (lint.analysis && lint.analysis.constraints) || [];
+  const requirements = (lint.analysis && lint.analysis.requirements) || [];
+  if (constraints.length) {
+    summaryBox.appendChild(domEl("div", { class: "muted", style: "font-size:12px" }, "Constraints"));
+    summaryBox.appendChild(domEl("div", { class: "pill-list" },
+      constraints.map((c) => domEl("span", { class: "pill" }, c))));
+  }
+  if (requirements.length) {
+    summaryBox.appendChild(domEl("div", { class: "muted", style: "font-size:12px;margin-top:8px" }, "Requirements"));
+    summaryBox.appendChild(domEl("div", { class: "pill-list" },
+      requirements.map((r) => domEl("span", { class: "pill req" }, r))));
+  }
+  top.appendChild(summaryBox);
+
+  const nodes = [top];
+
+  // Conflict map & verbatim quote callouts
+  const contradictions = lint.contradictions || [];
+  const selfCorrections = lint.self_corrections || [];
+  const missing = lint.missing_decisions || [];
+  const questions = lint.questions || [];
+
+  const conflictSection = domEl("div", { id: "transcript-conflict-map" });
+  conflictSection.appendChild(domEl("h3", {}, "Conflict map & verbatim quotes"));
+  if (!contradictions.length && !selfCorrections.length && !missing.length) {
+    conflictSection.appendChild(domEl("div", { class: "muted" }, "No contradictions, self-corrections, or missing decisions flagged."));
+  } else {
+    const grid = domEl("div", { class: "conflict-grid" });
+    contradictions.forEach((c) => {
+      const st = isFindingAddressed(c.id, questions, speechState.previewAnswers);
+      const badgeCls = st === "resolved" ? "pill resolved" : (c.severity === "high" ? "pill sev-high" : "pill sev-medium");
+      const badgeLabel = st === "resolved" ? `${c.severity} · resolved` : (st === "delegated" ? `${c.severity} · delegated` : c.severity);
+      grid.appendChild(domEl("div", { class: `finding-card sev-${c.severity === "high" ? "high" : "medium"}` },
+        domEl("div", { class: "finding-head" },
+          domEl("strong", {}, `Contradiction (${c.id})`),
+          domEl("span", { class: badgeCls }, badgeLabel),
+        ),
+        domEl("blockquote", { class: "quote-callout conflict" }, `“${c.quote_a}”`),
+        domEl("div", { class: "muted", style: "font-size:11px;text-align:center" }, "conflicts with"),
+        domEl("blockquote", { class: "quote-callout conflict" }, `“${c.quote_b}”`),
+        domEl("div", { class: "muted", style: "font-size:12px;margin-top:6px" }, c.why),
+      ));
+    });
+    selfCorrections.forEach((sc) => {
+      grid.appendChild(domEl("div", { class: "finding-card kind-correction" },
+        domEl("div", { class: "finding-head" },
+          domEl("strong", {}, `Self-correction (${sc.id})`),
+          domEl("span", { class: "pill req" }, "superseded"),
+        ),
+        domEl("blockquote", { class: "quote-callout superseded" }, `“${sc.earlier_quote}”`),
+        domEl("blockquote", { class: "quote-callout final" }, `“${sc.final_quote}”`),
+        domEl("div", { class: "muted", style: "font-size:12px;margin-top:6px" }, sc.resolution),
+      ));
+    });
+    missing.forEach((md) => {
+      const st = isFindingAddressed(md.id, questions, speechState.previewAnswers);
+      grid.appendChild(domEl("div", { class: "finding-card kind-missing" },
+        domEl("div", { class: "finding-head" },
+          domEl("strong", {}, md.topic),
+          domEl("span", { class: st === "resolved" ? "pill resolved" : "pill" }, st === "resolved" ? "resolved" : (st === "delegated" ? "delegated" : `missing · ${md.id}`)),
+        ),
+        domEl("div", { class: "muted", style: "font-size:12px" }, md.why_it_matters),
+      ));
+    });
+    conflictSection.appendChild(grid);
+  }
+  nodes.push(conflictSection);
+
+  // Interactive lint question preview (moves readiness gauge live)
+  if (questions.length) {
+    const qSec = domEl("div");
+    qSec.appendChild(domEl("h3", {}, "Preview clarifying questions (updates readiness gauge)"));
+    qSec.appendChild(domEl("p", { class: "muted", style: "margin:0 0 6px;font-size:12px" },
+      "Preview how resolving these items changes your score. Click “Create session” below to run the pipeline; authoritative session questions will appear beneath."));
+    questions.forEach((q) => {
+      const card = domEl("div", { class: "lint-question-card" },
+        domEl("div", {},
+          domEl("strong", {}, `${q.id}: `),
+          q.question,
+          " ",
+          domEl("span", { class: "tag" }, (q.relates_to || []).join(", ")),
+        ),
+      );
+      const optsRow = domEl("div", { class: "lint-q-options" });
+      const choices = [...(q.options || []), YOU_DECIDE_ANSWER];
+      choices.forEach((opt) => {
+        const selected = speechState.previewAnswers[q.id] === opt;
+        const btn = domEl("button", {
+          type: "button",
+          class: selected ? "ghost selected" : "ghost",
+        }, opt === YOU_DECIDE_ANSWER ? "You decide" : opt);
+        btn.addEventListener("click", () => {
+          if (speechState.previewAnswers[q.id] === opt) delete speechState.previewAnswers[q.id];
+          else speechState.previewAnswers[q.id] = opt;
+          renderLintResults();
+        });
+        optsRow.appendChild(btn);
+      });
+      card.appendChild(optsRow);
+      qSec.appendChild(card);
+    });
+    nodes.push(qSec);
+  }
+
+  container.replaceChildren(...nodes);
+}
+
+async function lintTranscriptAction() {
+  const ta = $("transcript-input");
+  const btn = $("lint-transcript");
+  if (!ta || !btn) return;
+  clearLintError();
+  const transcript = ta.value.trim();
+  const st = transcriptLengthStatus(transcript);
+  if (!st.ok) {
+    showLintError(`Transcript must be between ${TRANSCRIPT_MIN_CHARS} and ${num(TRANSCRIPT_MAX_CHARS)} characters (got ${num(st.length)}).`);
+    return;
+  }
+  const origText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Linting…";
+  $("spec-progress").textContent = "linting transcript…";
+  try {
+    const resp = await fetch("/speech/lint", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers() },
+      body: JSON.stringify({ transcript }),
+    });
+    let payload = null;
+    try { payload = await resp.json(); } catch { payload = null; }
+    if (!resp.ok) {
+      const detail = payload && (payload.detail || payload.message || payload.error);
+      const msg = lintErrorMessage(resp.status, typeof detail === "string" ? detail : "");
+      showLintError(msg);
+      $("spec-progress").textContent = msg;
+      return;
+    }
+    speechState.lastLint = payload.lint || {};
+    speechState.lastTranscript = transcript;
+    speechState.previewAnswers = {};
+    renderLintResults();
+    const base = payload.readiness ? payload.readiness.baseline : 0;
+    $("spec-progress").textContent = `lint complete — baseline readiness ${base}/100`;
+  } catch (e) {
+    const msg = lintErrorMessage(0, e && e.message ? e.message : "");
+    showLintError(msg);
+    $("spec-progress").textContent = msg;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origText;
+  }
+}
+
+function newTranscriptSpec() {
+  const ta = $("transcript-input");
+  if (!ta) return;
+  clearLintError();
+  const transcript = ta.value.trim();
+  const st = transcriptLengthStatus(transcript);
+  if (!st.ok) {
+    showLintError(`Transcript must be between ${TRANSCRIPT_MIN_CHARS} and ${num(TRANSCRIPT_MAX_CHARS)} characters (got ${num(st.length)}).`);
+    return;
+  }
+  const idemEl = $("transcript-idem-input");
+  const idem = (idemEl && idemEl.value.trim()) || "ui-tr-" + Date.now();
+  $("spec-progress").textContent = "creating transcript session…";
+  fetch("/sessions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Idempotency-Key": idem, ...headers() },
+    body: JSON.stringify({ idea: transcript, input_type: "transcript" }),
+  }).then(async (r) => {
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      throw new Error(body.detail || `HTTP ${r.status}`);
+    }
+    return body;
+  }).then((s) => {
+    $("spec-progress").textContent = "session " + s.id + " (" + s.status + ")";
+    listenEvents(s.id);
+  }).catch((e) => showLintError("Create transcript session failed: " + e.message));
+}
+
+function renderBddTestsTab(el, speech) {
+  const tests = (speech && speech.test_cases) || [];
+  const conflicts = (speech && speech.answer_conflicts) || [];
+  const nodes = [];
+  if (speech && typeof speech.readiness_baseline === "number") {
+    nodes.push(domEl("div", { class: "muted", style: "margin-bottom:8px" },
+      "Readiness baseline: ", domEl("strong", {}, `${speech.readiness_baseline} / 100`)));
+  }
+  if (conflicts.length) {
+    const cBox = domEl("div", { class: "banner", style: "margin-bottom:10px" },
+      domEl("strong", {}, "Answer conflicts detected: "),
+    );
+    conflicts.forEach((ac) => {
+      cBox.appendChild(domEl("div", { style: "margin-top:4px;font-size:12px" },
+        `${(ac.question_ids || []).join(", ")}: ${ac.description}` +
+        (ac.suggested_fix ? ` (Suggested fix: ${ac.suggested_fix})` : "")));
+    });
+    nodes.push(cBox);
+  }
+  if (!tests.length) {
+    nodes.push(domEl("div", { class: "muted" }, "No BDD test cases generated for this session."));
+    el.replaceChildren(...nodes);
+    return;
+  }
+  const grid = domEl("div", { class: "bdd-grid" });
+  tests.forEach((tc) => {
+    grid.appendChild(domEl("div", { class: "bdd-card" },
+      domEl("div", { class: "finding-head" },
+        domEl("strong", {}, `${tc.id}: ${tc.title}`),
+        domEl("span", { class: "tag" }, tc.related_checklist_item || ""),
+      ),
+      domEl("dl", {},
+        domEl("dt", {}, "Given"), domEl("dd", {}, tc.given || ""),
+        domEl("dt", {}, "When"), domEl("dd", {}, tc.when || ""),
+        domEl("dt", {}, "Then"), domEl("dd", {}, tc.then || ""),
+      ),
+    ));
+  });
+  nodes.push(grid);
+  el.replaceChildren(...nodes);
+}
+
+function mermaidFallbackPre(source, reason) {
+  const pre = domEl("pre", { class: "snippet" }, domEl("code", {}, source || ""));
+  if (!reason) return pre;
+  return domEl("div", {},
+    domEl("div", { class: "muted", style: "font-size:12px;margin-bottom:6px" }, reason),
+    pre,
+  );
+}
+
+function sanitizeMermaidSvg(svgText) {
+  if (typeof DOMParser !== "function" || !svgText) return null;
+  const doc = new DOMParser().parseFromString(String(svgText), "image/svg+xml");
+  if (doc.querySelector("parsererror")) return null;
+  const svg = doc.documentElement;
+  if (!svg || svg.tagName.toLowerCase() !== "svg") return null;
+  svg.querySelectorAll("script, foreignObject, iframe, object, embed").forEach((bad) => bad.remove());
+  svg.querySelectorAll("*").forEach((node) => {
+    [...node.attributes].forEach((attr) => {
+      const name = attr.name.toLowerCase();
+      const val = attr.value.trim().toLowerCase();
+      if (name.startsWith("on") || (name === "href" && val.startsWith("javascript:")) || (name === "xlink:href" && val.startsWith("javascript:"))) {
+        node.removeAttribute(attr.name);
+      }
+    });
+  });
+  return document.importNode(svg, true);
+}
+
+function loadMermaid() {
+  if (window.mermaid && typeof window.mermaid.render === "function") {
+    return Promise.resolve(window.mermaid);
+  }
+  if (speechState.mermaidPromise) return speechState.mermaidPromise;
+  speechState.mermaidPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = MERMAID_CDN_URL;
+    script.async = true;
+    script.crossOrigin = "anonymous";
+    script.onload = () => {
+      if (window.mermaid && typeof window.mermaid.render === "function") resolve(window.mermaid);
+      else reject(new Error("mermaid global unavailable"));
+    };
+    script.onerror = () => {
+      speechState.mermaidPromise = null;
+      reject(new Error("mermaid script failed to load"));
+    };
+    document.head.appendChild(script);
+  });
+  return speechState.mermaidPromise;
+}
+
+function renderOneDiagram(title, source) {
+  const copyBtn = domEl("button", { type: "button", class: "ghost" }, "Copy source");
+  copyBtn.addEventListener("click", () => copyRawText(source, copyBtn));
+  const canvas = domEl("div", { class: "diagram-canvas" }, mermaidFallbackPre(source, "Rendering diagram…"));
+  const card = domEl("div", { class: "diagram-card" },
+    domEl("div", { class: "finding-head" }, domEl("strong", {}, title), copyBtn),
+    canvas,
+  );
+  if (!source || !source.trim()) {
+    canvas.replaceChildren(domEl("div", { class: "muted" }, "No diagram source available."));
+    return card;
+  }
+  loadMermaid().then(async (mermaid) => {
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: "strict",
+      flowchart: { htmlLabels: false },
+      theme: document.documentElement.dataset.theme === "light" ? "default" : "dark",
+    });
+    speechState.diagramSeq += 1;
+    const renderId = `qo-mermaid-${speechState.diagramSeq}`;
+    const result = await mermaid.render(renderId, source);
+    const svgNode = sanitizeMermaidSvg(result && result.svg);
+    if (!svgNode) {
+      canvas.replaceChildren(mermaidFallbackPre(source, "Diagram output rejected — showing raw Mermaid source."));
+      return;
+    }
+    canvas.replaceChildren(svgNode);
+  }).catch(() => {
+    canvas.replaceChildren(mermaidFallbackPre(source, "Diagram preview unavailable (syntax or CDN load failure) — showing raw Mermaid source."));
+  });
+  return card;
+}
+
+function renderDiagramsTab(el, speech) {
+  const diagrams = speech && speech.diagrams;
+  if (!diagrams || (!diagrams.flowchart && !diagrams.er_diagram)) {
+    el.replaceChildren(domEl("div", { class: "muted" }, "No diagrams generated for this session."));
+    return;
+  }
+  const nodes = [];
+  if (diagrams.flowchart) nodes.push(renderOneDiagram("Flowchart", diagrams.flowchart));
+  if (diagrams.er_diagram) nodes.push(renderOneDiagram("Entity relationship diagram", diagrams.er_diagram));
+  el.replaceChildren(...nodes);
+}
+
+function renderBuildPackTab(el, speech) {
+  const pack = (speech && speech.build_pack) || {};
+  const agents = BUILD_PACK_ORDER.filter((a) => typeof pack[a] === "string" && pack[a].length > 0);
+  Object.keys(pack).forEach((k) => {
+    if (!agents.includes(k) && typeof pack[k] === "string" && pack[k].length > 0) agents.push(k);
+  });
+  if (!agents.length) {
+    el.replaceChildren(domEl("div", { class: "muted" }, "No build-pack prompts available for this session."));
+    return;
+  }
+  let activeAgent = agents[0];
+  const pre = domEl("pre", { class: "snippet buildpack-pre", id: "buildpack-code" }, pack[activeAgent]);
+  const copyBtn = domEl("button", { type: "button", class: "primary", "data-buildpack-copy": "true" }, "Copy");
+  copyBtn.addEventListener("click", () => copyRawText(pack[activeAgent] || "", copyBtn));
+
+  const tabBar = domEl("div", { class: "buildpack-tabs" });
+  agents.forEach((agent) => {
+    const btn = domEl("button", {
+      type: "button",
+      class: agent === activeAgent ? "ghost spec-tab-btn active" : "ghost spec-tab-btn",
+      "data-buildpack-agent": agent,
+    }, agent);
+    btn.addEventListener("click", () => {
+      activeAgent = agent;
+      pre.textContent = pack[agent] || "";
+      copyBtn.textContent = "Copy";
+      tabBar.querySelectorAll("[data-buildpack-agent]").forEach((b) =>
+        b.classList.toggle("active", b === btn));
+    });
+    tabBar.appendChild(btn);
+  });
+  tabBar.appendChild(copyBtn);
+  el.replaceChildren(tabBar, pre);
 }
 
 /* ---------- new spec ---------- */
@@ -478,18 +1212,66 @@ function newSpec() {
   }).catch((e) => showError("Create failed: " + e.message));
 }
 
+function loadBlockingQuestions(sid) {
+  fetch(`/sessions/${encodeURIComponent(sid)}/questions`, { headers: headers() })
+    .then((r) => r.json()).then((q) => {
+      if (!(q.questions || []).length) return;
+      const box = $("questions-box");
+      if (!box) return;
+      box.classList.remove("hidden");
+      const wrap = domEl("div");
+      wrap.appendChild(domEl("h3", {}, "Blocking questions"));
+      q.questions.forEach((qq) => {
+        const inp = domEl("input", { "data-q": qq.id, placeholder: "your answer" });
+        const ydBtn = domEl("button", { type: "button", class: "ghost", "data-you-decide": qq.id }, "You decide");
+        ydBtn.addEventListener("click", () => { inp.value = YOU_DECIDE_ANSWER; inp.focus(); });
+        wrap.appendChild(domEl("div", { class: "q-row" },
+          domEl("label", {}, `${qq.id}: ${qq.text}`),
+          inp,
+          ydBtn,
+        ));
+      });
+      const sendBtn = domEl("button", { type: "button", class: "primary", id: "send-answers" }, "Send answers");
+      sendBtn.onclick = () => {
+        const answers = [...box.querySelectorAll("[data-q]")]
+          .map((inp) => ({ id: inp.dataset.q, answer: inp.value.trim() }))
+          .filter((a) => a.answer);
+        if (!answers.length) return;
+        fetch(`/sessions/${encodeURIComponent(sid)}/answers`, {
+          method: "POST", headers: { "Content-Type": "application/json", ...headers() },
+          body: JSON.stringify({ answers }),
+        }).then((r) => r.json()).then(() => {
+          box.classList.add("hidden");
+          listenEvents(sid);
+        }).catch((e) => showError("Send answers failed: " + e.message));
+      };
+      wrap.appendChild(sendBtn);
+      box.replaceChildren(wrap);
+    }).catch(() => {});
+}
+
 function listenEvents(sid) {
   if (sse) sse.close();
-  let lastId = sessionStorage.getItem("qo_last_seq_" + sid) || 0;
+  const lastSeqKey = "qo_last_seq_" + sid;
+  if (sessionStorage.getItem(lastSeqKey) === null) {
+    sessionStorage.setItem(lastSeqKey, "0");
+  }
   sse = new EventSource("/sessions/" + encodeURIComponent(sid) + "/events", {
     withCredentials: false,
   });
   sse.onopen = () => { $("spec-progress").textContent = "streaming events…"; };
   sse.onmessage = (ev) => {
-    if (ev.lastEventId) sessionStorage.setItem("qo_last_seq_" + sid, ev.lastEventId);
+    if (ev.lastEventId) sessionStorage.setItem(lastSeqKey, ev.lastEventId);
     const data = JSON.parse(ev.data);
     $("spec-progress").textContent =
       `last event: ${data.type} (seq ${ev.lastEventId})`;
+    if (data.type === "state_changed" && data.payload && data.payload.to === "awaiting_user") {
+      loadBlockingQuestions(sid);
+    }
+    if (data.type === "error" || (data.type === "state_changed" && data.payload && data.payload.to === "failed")) {
+      $("spec-progress").textContent = "failed: check Specs view for details";
+      sse.close();
+    }
     if (data.type === "version_created") {
       $("spec-progress").textContent = "ready: version " + data.payload.version + " created";
       sse.close();
@@ -499,28 +1281,7 @@ function listenEvents(sid) {
     // Last-Event-ID reconnect: EventSource replays from last id automatically
     $("spec-progress").textContent = "reconnecting…";
   };
-  fetch(`/sessions/${encodeURIComponent(sid)}/questions`, { headers: headers() })
-    .then((r) => r.json()).then((q) => {
-      if (!(q.questions || []).length) return;
-      const box = $("questions-box");
-      box.classList.remove("hidden");
-      box.innerHTML = `<h3>Blocking questions</h3>` + q.questions.map((qq) =>
-        `<div class="row"><label>${escapeHtml(qq.id)}: ${escapeHtml(qq.text)}</label>` +
-        `<input data-q="${escapeHtml(qq.id)}" placeholder="your answer"></div>`).join("") +
-        `<button class="primary" id="send-answers">Send answers</button>`;
-      $("send-answers").onclick = () => {
-        const answers = [...box.querySelectorAll("[data-q]")]
-          .map((inp) => ({ id: inp.dataset.q, answer: inp.value }))
-          .filter((a) => a.answer);
-        fetch(`/sessions/${encodeURIComponent(sid)}/answers`, {
-          method: "POST", headers: { "Content-Type": "application/json", ...headers() },
-          body: JSON.stringify({ answers }),
-        }).then((r) => r.json()).then(() => {
-          box.classList.add("hidden");
-          listenEvents(sid);
-        });
-      };
-    });
+  loadBlockingQuestions(sid);
 }
 
 /* ---------- connect ---------- */
@@ -568,6 +1329,19 @@ $("auto-refresh").addEventListener("change", (e) => {
   else clearInterval(state.timer);
 });
 $("create-spec").addEventListener("click", newSpec);
+const modeIdeaBtn = $("mode-idea-btn");
+if (modeIdeaBtn) modeIdeaBtn.addEventListener("click", () => setInputMode("idea"));
+const modeTranscriptBtn = $("mode-transcript-btn");
+if (modeTranscriptBtn) modeTranscriptBtn.addEventListener("click", () => setInputMode("transcript"));
+const transcriptInput = $("transcript-input");
+if (transcriptInput) {
+  transcriptInput.addEventListener("input", updateTranscriptPreview);
+  updateTranscriptPreview();
+}
+const lintBtn = $("lint-transcript");
+if (lintBtn) lintBtn.addEventListener("click", lintTranscriptAction);
+const createTranscriptBtn = $("create-transcript-spec");
+if (createTranscriptBtn) createTranscriptBtn.addEventListener("click", newTranscriptSpec);
 const hideEvalCb = $("specs-hide-eval");
 if (hideEvalCb) hideEvalCb.addEventListener("change", renderSpecsList);
 const statusFilterSel = $("specs-status-filter");

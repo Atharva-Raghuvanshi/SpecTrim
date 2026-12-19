@@ -992,3 +992,71 @@ TOTAL                                     764    328    57%
 FAIL Required test coverage of 80% not reached. Total coverage: 57.07%
 110 passed, 81 skipped, 1 warning in 19.87s
 ```
+
+
+## WP23 — Speech-to-spec UI (2026-12-19)
+
+**Date:** 2026-12-19
+**Status:** DONE (automated tests, ruff, mypy, and >=80% coverage gate green with live Postgres; manual browser check pending since CLI has no embedded browser).
+
+### What was done
+- **`server/app/ui_api.py`:**
+  - Exposed `"speech": package.get("speech")` in `GET /ui/api/sessions/{session_id}` (returns `null` when absent for backward compatibility with existing idea-mode sessions).
+- **`server/app/ui/index.html`:**
+  - Added an `Idea | Transcript` mode toggle (`#mode-idea-btn`, `#mode-transcript-btn`, `#newspec-idea-panel`, `#newspec-transcript-panel`) leaving the existing Idea flow IDs and behavior untouched.
+  - Added Transcript tab markup: textarea (`#transcript-input`), live char-count indicator (`#transcript-char-count`, matching `lint.py` 80–12,000 bounds), lightweight cue summary + highlight preview (`#transcript-cue-summary`, `#transcript-highlights`), optional Idempotency-Key (`#transcript-idem-input`), `Lint transcript` (`#lint-transcript`), `Create session` (`#create-transcript-spec`), inline error banner (`#lint-error`), and lint results container (`#transcript-lint-results`).
+- **`server/app/ui/styles.css`:**
+  - Added scoped, responsive, theme-aware styles (existing purple glassmorphism variables; Zentra Bento restyle kept strictly for WP24) for the mode toggle, char counter, constraint/correction highlights, SVG readiness gauge, conflict map cards, verbatim quote callouts, lint question preview chips, `q-row`, BDD test cards, diagram cards, and build-pack tabs.
+- **`server/app/ui/app.js`:**
+  - Added `/* ---------- speech-to-spec (WP23, safe DOM only — zero innerHTML) ---------- */` section using pure safe DOM helpers (`domEl`, `textContent`, `replaceChildren`, `svgEl`) with zero `innerHTML` usage inside WP23 renderers or `loadBlockingQuestions`.
+  - Live transcript length status matching `lint.py` (`TRANSCRIPT_MIN_CHARS = 80`, `TRANSCRIPT_MAX_CHARS = 12000`) and safe client-side constraint/self-correction cue highlighting.
+  - `POST /speech/lint` action reusing `headers()` (`sessionStorage` bearer token) with explicit error handling for `401`, `422`, `429`, `502`, and network failures.
+  - Hand-written SVG semicircular readiness gauge (`readinessGaugeSvg`) with live recalculation matching `readiness.py` (`PENALTY_HIGH=15`, `PENALTY_MEDIUM=8`, `PENALTY_MISSING=4`, `YOU_DECIDE_ANSWER=0.5`), conflict map cards, and verbatim quote callouts.
+  - Wired `"You decide"` quick-fill buttons (`YOU_DECIDE_ANSWER`) into both `#questions-box` (New spec page) and `#specs-questions-modal` (Specs page).
+  - Transcript creation calls `POST /sessions` with `input_type: "transcript"` and streams via existing SSE (`Last-Event-ID`). Updated `listenEvents` to re-fetch `/sessions/{sid}/questions` when `state_changed` transitions to `awaiting_user`, and handle `error`/`failed` states cleanly.
+  - Spec viewer tabs: shows `BDD tests`, `Diagrams`, and `Build pack` ONLY when `d.speech` is present (hidden gracefully when `d.speech` is `null`).
+  - Diagrams view lazy-loads pinned Mermaid (`https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js`) configured with `securityLevel: "strict"`, `startOnLoad: false`, `flowchart: { htmlLabels: false }`, sanitizes parsed SVG via `DOMParser` (rejecting `<script>`/`<foreignObject>`/`on*`), and falls back cleanly to raw Mermaid source inside `<pre><code>` on load/syntax failure.
+  - Build-pack tabs (`antigravity` / `cursor` / `claude`) with working Copy buttons (Clipboard API + textarea fallback).
+- **Tests:**
+  - Extended `server/tests/test_wp9.py` with `test_wp23_transcript_and_speech_viewer_hooks`, `test_wp23_session_detail_speech_present_and_null`, and `test_wp23_speech_lint_error_statuses_for_ui`.
+  - Added `server/tests/test_wp23_ui.py` (no-DB unit tests covering markup hooks, WP9 XSS guard preservation, zero `innerHTML` in WP23 code, Node.js execution of JS helpers for XSS escaping / highlight segments / length bounds / readiness parity with `readiness.py` / lint error messages, plus in-memory FastAPI tests for `speech` present/`null` and `/speech/lint` 401/422/429/502).
+
+### Decisions / Assumptions
+- **CDN exception to WP9 no-CDN rule:** Pinned Mermaid.js (`https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js`) is lazy-loaded only when the user opens a spec's `Diagrams` tab, configured with `securityLevel: "strict"` and `flowchart: { htmlLabels: false }`. If offline or on any load/syntax error, the UI falls back cleanly to displaying the raw Mermaid source in `<pre><code>`. Self-hosting under `server/app/ui/vendor/` can be done later if strict air-gapped hosting is needed.
+- Kept Zentra Bento restyle, `/ui/api/ask`, and `/ui/api/insights` out of scope (WP24). Kept BYOK/`tenant_id`/migration `007` out of scope (WP26).
+
+### Open issues
+- **Manual browser check pending** (CLI environment has no embedded browser): visually verify Idea/Transcript toggle, live highlighting, SVG gauge rendering, Mermaid diagram render & offline fallback, and Copy buttons in a real browser against a live server.
+- Worker containers stopped during pytest (`docker compose stop worker`) per test protocol; restart with `docker compose start worker` when resuming live pipeline runs.
+- Pre-existing warnings unchanged (`PytestCollectionWarning` on `TestCase`, `DeprecationWarning` in `test_crash_resume.py`).
+
+### Verify
+```
+$ docker compose stop worker
+ Container queryoptimizer-worker-2 Stopping
+ Container queryoptimizer-worker-1 Stopping
+ Container queryoptimizer-worker-2 Stopped
+ Container queryoptimizer-worker-1 Stopped
+
+$ node --check "server/app/ui/app.js"
+(exit 0, no output)
+
+$ .venv/Scripts/python.exe -m pytest -q server/tests/test_wp9.py server/tests/test_wp23_ui.py -v
+server\tests\test_wp9.py .....................                           [ 84%]
+server\tests\test_wp23_ui.py ....                                        [100%]
+============================= 25 passed in 13.68s =============================
+
+$ .venv/Scripts/python.exe -m pytest
+====================== 198 passed, 2 warnings in 54.20s =======================
+
+$ .venv/Scripts/python.exe -m ruff check --no-cache .
+All checks passed!
+
+$ .venv/Scripts/python.exe -m mypy --no-incremental --cache-dir "C:\Users\Admin\AppData\Local\Temp\mypy_cache_wp23" server/app
+Success: no issues found in 63 source files
+
+$ .venv/Scripts/python.exe -m pytest -q --cov=app.pipeline --cov=app.schemas --cov=app.storage --cov=app.diffing --cov=app.validators --cov-report=term --cov-fail-under=80
+TOTAL                                     764     83    89%
+Required test coverage of 80% reached. Total coverage: 89.14%
+198 passed, 2 warnings in 61.36s (0:01:01)
+```

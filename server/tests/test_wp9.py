@@ -350,3 +350,138 @@ def test_specs_page_eval_and_status_filters(ui_client) -> None:
     assert matching[0]["status"] == "failed"
     assert "Bearer [REDACTED]" in matching[0]["failure_reason"]
     assert "sk-secret-123456" not in matching[0]["failure_reason"]
+
+
+def test_wp23_transcript_and_speech_viewer_hooks(ui_client) -> None:
+    """WP23: Transcript tab, readiness gauge, speech-viewer tabs, Mermaid strict, XSS safety."""
+    index_html = ui_client.get("/ui/").text
+    for hook in (
+        "mode-idea-btn",
+        "mode-transcript-btn",
+        "newspec-idea-panel",
+        "newspec-transcript-panel",
+        "transcript-input",
+        "transcript-char-count",
+        "transcript-highlights",
+        "lint-transcript",
+        "create-transcript-spec",
+        "transcript-lint-results",
+    ):
+        assert hook in index_html, f"missing HTML hook {hook}"
+
+    app_js = ui_client.get("/ui/app.js").text
+    for needle in (
+        "TRANSCRIPT_MIN_CHARS = 80",
+        "TRANSCRIPT_MAX_CHARS = 12000",
+        "YOU_DECIDE_ANSWER",
+        'input_type: "transcript"',
+        'securityLevel: "strict"',
+        "MERMAID_CDN_URL",
+        "readinessGaugeSvg",
+        "renderBddTestsTab",
+        "renderDiagramsTab",
+        "renderBuildPackTab",
+        "antigravity",
+        "cursor",
+        "claude",
+        "data-you-decide",
+        "data-buildpack-copy",
+    ):
+        assert needle in app_js, f"missing JS hook {needle}"
+
+    # Verify the WP23 speech-to-spec section never uses innerHTML in code.
+    start = app_js.index("/* ---------- speech-to-spec")
+    end = app_js.index("/* ---------- new spec ---------- */")
+    wp23_code = "\n".join(
+        line for line in app_js[start:end].splitlines() if not line.strip().startswith(("/*", "//"))
+    )
+    assert "innerHTML" not in wp23_code
+
+
+def test_wp23_session_detail_speech_present_and_null(ui_client) -> None:
+    """WP23: /ui/api/sessions/{id} returns speech when present and null when absent."""
+    import asyncio
+    import json
+    import uuid
+    from pathlib import Path
+
+    from app.storage.repos import VersionsRepo
+
+    golden = json.loads(
+        (Path(__file__).resolve().parent / "golden" / "speech_golden.json").read_text(encoding="utf-8")
+    )
+    speech_payload = {
+        "lint": golden["lint"],
+        "readiness_baseline": 69,
+        "spec_markdown": golden["speech_spec"]["spec_markdown"],
+        "answer_conflicts": [],
+        "test_cases": [golden["test_cases"]["test_cases"][0]],
+        "diagrams": golden["diagrams"],
+        "build_pack": {"antigravity": "# A", "cursor": "# C", "claude": "# CL"},
+    }
+
+    async def _seed():
+        pool = ui_client.app.state.pool
+        repo = VersionsRepo(pool)
+        sid_idea = f"ses-idea-{str(uuid.uuid4())[:8]}"
+        sid_tr = f"ses-tr-{str(uuid.uuid4())[:8]}"
+        async with pool.connection() as conn, conn.cursor() as cur:
+            await cur.execute(
+                "INSERT INTO sessions (id, status, trace_id, current_version, spend_usd, "
+                "idempotency_key, idea, input_type) VALUES (%s, 'ready', 'tr1', 1, 0, %s, 'idea', 'idea')",
+                (sid_idea, f"idem-{sid_idea}"),
+            )
+            await cur.execute(
+                "INSERT INTO sessions (id, status, trace_id, current_version, spend_usd, "
+                "idempotency_key, idea, input_type) VALUES (%s, 'ready', 'tr2', 1, 0, %s, %s, 'transcript')",
+                (sid_tr, f"idem-{sid_tr}", golden["transcript"]),
+            )
+            await conn.commit()
+        base_pkg = {
+            "master_spec": {"summary": "s", "features": []},
+            "assumptions": [],
+            "sub_specs": {},
+            "contract": {},
+        }
+        await repo.insert(sid_idea, 1, base_pkg, "initial")
+        await repo.insert(sid_tr, 1, {**base_pkg, "speech": speech_payload}, "initial")
+        return sid_idea, sid_tr
+
+    sid_idea, sid_tr = asyncio.run(_seed())
+    d_idea = ui_client.get(f"/ui/api/sessions/{sid_idea}")
+    assert d_idea.status_code == 200
+    assert d_idea.json()["speech"] is None
+
+    d_tr = ui_client.get(f"/ui/api/sessions/{sid_tr}")
+    assert d_tr.status_code == 200
+    sp = d_tr.json()["speech"]
+    assert sp is not None
+    assert sp["readiness_baseline"] == 69
+    assert set(sp["build_pack"]) == {"antigravity", "cursor", "claude"}
+
+
+def test_wp23_speech_lint_error_statuses_for_ui(ui_client) -> None:
+    """WP23: /speech/lint returns 422/401/429/502 matching UI lintErrorMessage."""
+    from app.gateway.base import GatewayError, GatewayRateLimited
+    from tests.test_speech import SequenceGateway
+
+    assert ui_client.post("/speech/lint", json={"transcript": "too short"}).status_code == 422
+
+    transcript = "a" * 100
+    ui_client.app.state.settings.api_bearer_token = "wp23-tok"
+    try:
+        assert ui_client.post("/speech/lint", json={"transcript": transcript}).status_code == 401
+        ui_client.app.state.gateway = SequenceGateway([GatewayRateLimited("429")])
+        assert ui_client.post(
+            "/speech/lint",
+            json={"transcript": transcript},
+            headers={"Authorization": "Bearer wp23-tok"},
+        ).status_code == 429
+        ui_client.app.state.gateway = SequenceGateway([GatewayError("upstream fail")])
+        assert ui_client.post(
+            "/speech/lint",
+            json={"transcript": transcript},
+            headers={"Authorization": "Bearer wp23-tok"},
+        ).status_code == 502
+    finally:
+        ui_client.app.state.settings.api_bearer_token = ""

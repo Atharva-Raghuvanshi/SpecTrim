@@ -165,6 +165,7 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
             "contract": package.get("contract", {}),
             "validation": package.get("validation", {}),
             "diff_from_previous": package.get("diff_from_previous"),
+            "speech": package.get("speech"),
         }
 
     @router.get("/sessions/{session_id}/openapi.yaml")

@@ -42,7 +42,7 @@ docs/AGENT_RULES.md, docs/log.md (last ~30 lines), and this file.
   prompts. Migration `006_speech.sql` (sessions.input_type); versioned prompts `prompts/lint/v1.md`
   (+ `speech_spec`, `test_cases`, `diagrams`); root `NOTICE`; FakeGateway golden-transcript tests
   (`server/tests/test_speech.py`).
-- [ ] **WP23 — Speech-to-spec UI.** New spec page transcript tab (paste box, live constraint
+- [x] **WP23 — Speech-to-spec UI.** New spec page transcript tab (paste box, live constraint
   highlighting, readiness gauge, conflict map), questions flow reuses existing modal, SSE progress;
   spec viewer sections for BDD tests, Mermaid diagrams (mermaid.js CDN), build-pack copy buttons.
   Vanilla JS/CSS per existing patterns; ui-smoke tests.

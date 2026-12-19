@@ -143,15 +143,40 @@
       <h1>New spec</h1>
       <div class="card">
         <h2>Generate Architecture & API Specification</h2>
-        <p class="muted" style="margin-top:0">Provide your product concept or user story. The multi-stage agent pipeline will analyze requirements, ask clarifying questions if needed, and draft complete OpenAPIs, schemas, and architecture blueprints.</p>
-        <textarea id="idea-input" rows="4" placeholder="Describe the product idea, user stories, constraints, or feature requirements…"></textarea>
-        <div class="row">
-          <input id="idem-input" placeholder="Idempotency-Key (optional)" />
-          <button id="create-spec" class="primary">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="vertical-align:middle;margin-right:4px"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-            Create session
-          </button>
+        <div class="mode-toggle" role="tablist" aria-label="Input mode">
+          <button type="button" class="mode-btn active" id="mode-idea-btn" role="tab" aria-selected="true" data-input-mode="idea">Idea</button>
+          <button type="button" class="mode-btn" id="mode-transcript-btn" role="tab" aria-selected="false" data-input-mode="transcript">Transcript</button>
         </div>
+
+        <div id="newspec-idea-panel" role="tabpanel" aria-labelledby="mode-idea-btn">
+          <p class="muted" style="margin-top:0">Provide your product concept or user story. The multi-stage agent pipeline will analyze requirements, ask clarifying questions if needed, and draft complete OpenAPIs, schemas, and architecture blueprints.</p>
+          <textarea id="idea-input" rows="4" placeholder="Describe the product idea, user stories, constraints, or feature requirements…"></textarea>
+          <div class="row">
+            <input id="idem-input" placeholder="Idempotency-Key (optional)" />
+            <button id="create-spec" class="primary">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="vertical-align:middle;margin-right:4px"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+              Create session
+            </button>
+          </div>
+        </div>
+
+        <div id="newspec-transcript-panel" class="hidden" role="tabpanel" aria-labelledby="mode-transcript-btn">
+          <p class="muted" style="margin-top:0">Paste a dictated transcript (80–12,000 characters). Lint it to surface contradictions, self-corrections, missing decisions, and a live readiness score before starting the pipeline.</p>
+          <textarea id="transcript-input" rows="8" placeholder="Paste your dictated product transcript here (80–12,000 characters)…"></textarea>
+          <div class="transcript-meta">
+            <span id="transcript-char-count" class="char-count" aria-live="polite">0 / 12,000 chars (min 80)</span>
+            <span id="transcript-cue-summary" class="muted">No cues detected yet.</span>
+          </div>
+          <div id="transcript-highlights" class="highlight-box hidden" aria-label="Detected constraint and self-correction cues"></div>
+          <div class="row transcript-actions">
+            <input id="transcript-idem-input" placeholder="Idempotency-Key (optional)" />
+            <button type="button" id="lint-transcript" class="ghost">Lint transcript</button>
+            <button type="button" id="create-transcript-spec" class="primary">Create session</button>
+          </div>
+          <div id="lint-error" class="banner error hidden" role="alert"></div>
+          <div id="transcript-lint-results" class="lint-results hidden"></div>
+        </div>
+
         <div id="spec-progress" class="muted" style="margin-top:12px">Idle.</div>
         <div id="questions-box" class="hidden"></div>
       </div>
