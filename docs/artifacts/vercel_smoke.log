@@ -1,0 +1,16 @@
+=== Query Optimizer Live Deployment Smoke Check ===
+Target: https://spectrim1010.vercel.app
+Timestamp (UTC): 2026-12-19T20:05:01Z
+
+STATUS | CHECK                                | DETAIL
+-------+--------------------------------------+-------------------------------
+PASS   | GET /healthz                         | HTTP 200 (OK)
+PASS   | GET / redirect                       | HTTP 307 -> /ui/
+PASS   | GET /ui redirect                     | HTTP 307 -> /ui/
+PASS   | GET /ui/ HTML + cache-bust           | HTTP 200, ?v=wp27, no-cache
+PASS   | GET /ui/api/config                   | HTTP 200 (auth_mode=byok, allow_server_key=false)
+PASS   | POST /v1/optimize (key-free)         | HTTP 200 deterministic compaction
+PASS   | POST /speech/lint (no key)           | HTTP 401 missing_api_key
+PASS   | POST /mcp initialize                 | HTTP 200 (query-optimizer)
+
+Summary: 8 passed, 0 failed
