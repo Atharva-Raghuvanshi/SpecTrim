@@ -13,35 +13,49 @@ class SessionsRepo:
         self.pool = pool
 
     async def create_idempotent(
-        self, idea: str, idempotency_key: str, input_type: str = "idea"
+        self,
+        idea: str,
+        idempotency_key: str,
+        input_type: str = "idea",
+        tenant_id: str = "default",
     ) -> tuple[str, bool]:
         """Returns (session_id, created). Reuse returns the existing session (FR-2)."""
         session_id = f"ses_{uuid.uuid4().hex[:12]}"
         trace_id = uuid.uuid4().hex
         async with self.pool.connection() as conn, conn.cursor() as cur:
             await cur.execute(
-                "INSERT INTO sessions (id, trace_id, idempotency_key, idea, input_type) "
-                "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (idempotency_key) DO NOTHING "
+                "INSERT INTO sessions (id, trace_id, idempotency_key, idea, input_type, tenant_id) "
+                "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (tenant_id, idempotency_key) DO NOTHING "
                 "RETURNING id",
-                (session_id, trace_id, idempotency_key, idea, input_type),
+                (session_id, trace_id, idempotency_key, idea, input_type, tenant_id),
             )
             row = await cur.fetchone()
             if row is None:  # lost a race: fetch the winner
                 await cur.execute(
-                    "SELECT id FROM sessions WHERE idempotency_key = %s", (idempotency_key,)
+                    "SELECT id FROM sessions WHERE tenant_id = %s AND idempotency_key = %s",
+                    (tenant_id, idempotency_key),
                 )
                 row = await cur.fetchone()
                 assert row is not None
                 return str(row[0]), False
             return str(row[0]), True
 
-    async def get(self, session_id: str) -> dict[str, Any] | None:
+    async def get(self, session_id: str, tenant_id: str | None = None) -> dict[str, Any] | None:
         async with self.pool.connection() as conn, conn.cursor() as cur:
-            await cur.execute(
-                "SELECT id, status, trace_id, current_version, spend_usd, idea, created_at, input_type "
-                "FROM sessions WHERE id = %s",
-                (session_id,),
-            )
+            if tenant_id is not None:
+                await cur.execute(
+                    "SELECT id, status, trace_id, current_version, spend_usd, idea, "
+                    "created_at, input_type, tenant_id "
+                    "FROM sessions WHERE id = %s AND tenant_id = %s",
+                    (session_id, tenant_id),
+                )
+            else:
+                await cur.execute(
+                    "SELECT id, status, trace_id, current_version, spend_usd, idea, "
+                    "created_at, input_type, tenant_id "
+                    "FROM sessions WHERE id = %s",
+                    (session_id,),
+                )
             row = await cur.fetchone()
         if row is None:
             return None
@@ -54,7 +68,27 @@ class SessionsRepo:
             "idea": row[5],
             "created_at": row[6].isoformat(),
             "input_type": row[7],
+            "tenant_id": row[8],
         }
+
+    async def list_recent(self, tenant_id: str = "default", limit: int = 50) -> list[dict[str, Any]]:
+        async with self.pool.connection() as conn, conn.cursor() as cur:
+            await cur.execute(
+                "SELECT id, status, current_version, idea, created_at FROM sessions "
+                "WHERE tenant_id = %s ORDER BY created_at DESC LIMIT %s",
+                (tenant_id, limit),
+            )
+            rows = await cur.fetchall()
+        return [
+            {
+                "id": r[0],
+                "status": r[1],
+                "current_version": r[2],
+                "idea": r[3],
+                "created_at": r[4].isoformat(),
+            }
+            for r in rows
+        ]
 
     async def set_status(self, session_id: str, status: str, current_version: int | None = None) -> None:
         async with self.pool.connection() as conn, conn.cursor() as cur:
@@ -65,31 +99,37 @@ class SessionsRepo:
             )
             await conn.commit()
 
-    async def add_spend(self, session_id: str, usd: float) -> None:
+    async def add_spend(self, session_id: str, usd: float, tenant_id: str | None = None) -> None:
         async with self.pool.connection() as conn, conn.cursor() as cur:
             await cur.execute(
-                "UPDATE sessions SET spend_usd = spend_usd + %s WHERE id = %s", (usd, session_id)
+                "UPDATE sessions SET spend_usd = spend_usd + %s WHERE id = %s RETURNING tenant_id",
+                (usd, session_id),
             )
+            row = await cur.fetchone()
+            resolved_tenant = tenant_id or (row[0] if row else "default")
             await cur.execute(
-                "INSERT INTO daily_spend (day, usd) VALUES (CURRENT_DATE, %s) "
-                "ON CONFLICT (day) DO UPDATE SET usd = daily_spend.usd + EXCLUDED.usd",
-                (usd,),
+                "INSERT INTO daily_spend (day, tenant_id, usd) VALUES (CURRENT_DATE, %s, %s) "
+                "ON CONFLICT (day, tenant_id) DO UPDATE SET usd = daily_spend.usd + EXCLUDED.usd",
+                (resolved_tenant, usd),
             )
             await conn.commit()
 
-    async def daily_spend(self) -> float:
+    async def daily_spend(self, tenant_id: str = "default") -> float:
         async with self.pool.connection() as conn, conn.cursor() as cur:
-            await cur.execute("SELECT usd FROM daily_spend WHERE day = CURRENT_DATE")
+            await cur.execute(
+                "SELECT usd FROM daily_spend WHERE day = CURRENT_DATE AND tenant_id = %s",
+                (tenant_id,),
+            )
             row = await cur.fetchone()
         return float(row[0]) if row else 0.0
 
-    async def add_daily_spend(self, usd: float) -> None:
+    async def add_daily_spend(self, usd: float, tenant_id: str = "default") -> None:
         """Count spend that belongs to no session (e.g. a standalone lint) against the daily cap."""
         async with self.pool.connection() as conn, conn.cursor() as cur:
             await cur.execute(
-                "INSERT INTO daily_spend (day, usd) VALUES (CURRENT_DATE, %s) "
-                "ON CONFLICT (day) DO UPDATE SET usd = daily_spend.usd + EXCLUDED.usd",
-                (usd,),
+                "INSERT INTO daily_spend (day, tenant_id, usd) VALUES (CURRENT_DATE, %s, %s) "
+                "ON CONFLICT (day, tenant_id) DO UPDATE SET usd = daily_spend.usd + EXCLUDED.usd",
+                (tenant_id, usd),
             )
             await conn.commit()
 
@@ -139,6 +179,32 @@ class JobsRepo:
             "kind": row[2],
             "attempts": row[3],
             "max_attempts": row[4],
+        }
+
+    async def claim_for_session(
+        self, session_id: str, worker_id: str = "serverless", lease_seconds: int = 300
+    ) -> dict[str, Any] | None:
+        """Claim one runnable job for a specific session (used in serverless SSE mode)."""
+        query = (
+            "UPDATE jobs SET status = 'leased', locked_by = %s, leased_until = now() + "
+            "make_interval(secs => %s), attempts = attempts + 1 WHERE id = ("
+            "  SELECT id FROM jobs WHERE session_id = %s AND status = 'pending' AND run_after <= now()"
+            "  ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) "
+            "RETURNING id, session_id, kind, attempts, max_attempts, payload"
+        )
+        async with self.pool.connection() as conn, conn.cursor() as cur:
+            await cur.execute(query, (worker_id, lease_seconds, session_id))
+            row = await cur.fetchone()
+            await conn.commit()
+        if row is None:
+            return None
+        return {
+            "id": str(row[0]),
+            "session_id": row[1],
+            "kind": row[2],
+            "attempts": row[3],
+            "max_attempts": row[4],
+            "payload": row[5] or {},
         }
 
     async def complete(self, job_id: str) -> None:

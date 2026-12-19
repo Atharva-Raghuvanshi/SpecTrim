@@ -15,6 +15,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from app.gateway import proxy_gateway
+from app.gateway.base import GatewayError, GatewayRateLimited, call_gateway
 from app.observability import (
     PASS_SAVINGS_EST,
     PROXY_CACHE_HITS,
@@ -30,7 +31,13 @@ from app.optimizer.cache import ResponseCache, SavingsLedger
 from app.optimizer.chain import run_chain
 from app.optimizer.passes import _est_tokens
 from app.optimizer.policy import PROTECTED_HEADER, resolve_policy
-from app.security import require_bearer
+from app.security import (
+    derive_tenant_id,
+    redact_secrets,
+    require_bearer,
+    resolve_byok_context,
+    validate_byok_model,
+)
 
 # Used when a proxied request specifies no model. Env-overridable so a Gemini
 # deployment can default the proxy to its own cheap model.
@@ -53,8 +60,23 @@ def _record_proxy_metrics(
     record_stage_call("proxy", model, t_in, t_out, cost, latency_ms)
 
 
+def _raw_completion(payload: dict, api_key: str | None) -> dict:
+    if api_key is not None:
+        return proxy_gateway.raw_completion(payload, api_key=api_key)
+    return proxy_gateway.raw_completion(payload)
+
+
+def _raw_stream(payload: dict, api_key: str | None):  # type: ignore[no-untyped-def]
+    if api_key is not None:
+        return proxy_gateway.raw_stream(payload, api_key=api_key)
+    return proxy_gateway.raw_stream(payload)
+
+
 async def _handle_chat(request: Request, api: str) -> Response:
     require_bearer(request)  # sync dependency; direct call
+    api_key, model_override, tenant_id = resolve_byok_context(
+        request, route_kind=("anthropic" if api == "anthropic" else "openai")
+    )
     time.perf_counter()
     raw_body = await request.json()
     pool = request.app.state.pool
@@ -69,7 +91,7 @@ async def _handle_chat(request: Request, api: str) -> Response:
         body = from_anthropic(raw_body)
     else:
         body = dict(raw_body)
-    model = str(body.get("model") or DEFAULT_MODEL)
+    model = str(model_override or body.get("model") or DEFAULT_MODEL)
     session_id = request.headers.get("x-session-id")
     tokens_baseline_est = _est_tokens(json.dumps(body.get("messages", [])))
     from app.optimizer.validate import validate_internal as _validate
@@ -94,9 +116,10 @@ async def _handle_chat(request: Request, api: str) -> Response:
         payload = {**body, "model": model}
         if body.get("stream"):
             return StreamingResponse(
-                proxy_gateway.raw_stream(payload), media_type="text/event-stream"
+                _raw_stream(payload, api_key),
+                media_type="text/event-stream",
             )
-        resp = proxy_gateway.raw_completion(payload)
+        resp = _raw_completion(payload, api_key)
         tokens_actual, cost_actual = proxy_gateway.raw_usage(resp)
         usage_info = proxy_gateway.raw_usage_breakdown(resp)
         await ledger.record(
@@ -105,17 +128,18 @@ async def _handle_chat(request: Request, api: str) -> Response:
             prompt_tokens_actual=usage_info.get("prompt_tokens"),
             completion_tokens_actual=usage_info.get("completion_tokens"),
             reasoning_tokens_actual=usage_info.get("reasoning_tokens"),
+            tenant_id=tenant_id,
         )
         _record_proxy_metrics(model, usage_info, cost_actual, 0, tokens_baseline_est)
         return _reply(api, resp)
 
     # ---- added-overhead measurement (policy+cache+chain, excludes provider)
     t_overhead = time.perf_counter()
-    # ---- P9 cache lookup (non-streaming; exact match, version-aware)
+    # ---- P9 cache lookup (non-streaming; exact match, version-aware, tenant-isolated)
     t_cache = time.perf_counter()
     cache_hit = None
     if "P9" in policy.enabled and not body.get("stream"):
-        cache_hit = await cache.get(model, body)
+        cache_hit = await cache.get(model, body, tenant_id=tenant_id)
     PROXY_OVERHEAD.observe(time.perf_counter() - t_cache)
 
     if cache_hit is not None:
@@ -128,6 +152,7 @@ async def _handle_chat(request: Request, api: str) -> Response:
             prompt_tokens_actual=usage_info.get("prompt_tokens"),
             completion_tokens_actual=usage_info.get("completion_tokens"),
             reasoning_tokens_actual=usage_info.get("reasoning_tokens"),
+            tenant_id=tenant_id,
         )
         _record_proxy_metrics(model, usage_info, cost_actual, 0, tokens_baseline_est)
         out = _reply(api, cache_hit, cache_hit_flag=True)
@@ -145,10 +170,10 @@ async def _handle_chat(request: Request, api: str) -> Response:
         PROXY_PASSTHROUGH.labels(reason=f"invalid_after_pass:{broken}").inc()
         if body.get("stream"):
             return StreamingResponse(
-                proxy_gateway.raw_stream({**body, "model": model}),
+                _raw_stream({**body, "model": model}, api_key),
                 media_type="text/event-stream",
             )
-        resp = proxy_gateway.raw_completion({**body, "model": model})
+        resp = _raw_completion({**body, "model": model}, api_key)
         tokens_actual, cost_actual = proxy_gateway.raw_usage(resp)
         usage_info = proxy_gateway.raw_usage_breakdown(resp)
         await ledger.record(
@@ -158,6 +183,7 @@ async def _handle_chat(request: Request, api: str) -> Response:
             prompt_tokens_actual=usage_info.get("prompt_tokens"),
             completion_tokens_actual=usage_info.get("completion_tokens"),
             reasoning_tokens_actual=usage_info.get("reasoning_tokens"),
+            tenant_id=tenant_id,
         )
         _record_proxy_metrics(model, usage_info, cost_actual, overhead_ms, tokens_baseline_est)
         return _reply(api, resp)
@@ -165,7 +191,7 @@ async def _handle_chat(request: Request, api: str) -> Response:
     payload = {**optimized, "model": model}
 
     if body.get("stream"):
-        openai_sse = proxy_gateway.raw_stream(payload)
+        openai_sse = _raw_stream(payload, api_key)
         if api == "anthropic":
             return StreamingResponse(
                 translate_stream_to_anthropic(openai_sse), media_type="text/event-stream"
@@ -174,14 +200,15 @@ async def _handle_chat(request: Request, api: str) -> Response:
 
     # ---- provider call with router-level fail-open
     try:
-        resp = proxy_gateway.raw_completion(payload)
+        resp = _raw_completion(payload, api_key)
     except Exception:  # noqa: BLE001 - forward the ORIGINAL unchanged, count passthrough
         PROXY_PASSTHROUGH.labels(reason="optimized_call_failed").inc()
         try:
-            resp = proxy_gateway.raw_completion({**body, "model": model})
+            resp = _raw_completion({**body, "model": model}, api_key)
         except Exception as exc:  # noqa: BLE001 - transport error: infra, never quality
+            msg = redact_secrets(f"{type(exc).__name__}: {exc}")[:200]
             return JSONResponse(
-                {"error": {"type": "infra_error", "message": f"{type(exc).__name__}: {exc}"[:200]}},
+                {"error": {"type": "infra_error", "message": msg}},
                 status_code=502,
             )
         tokens_actual, cost_actual = proxy_gateway.raw_usage(resp)
@@ -193,6 +220,7 @@ async def _handle_chat(request: Request, api: str) -> Response:
             prompt_tokens_actual=usage_info.get("prompt_tokens"),
             completion_tokens_actual=usage_info.get("completion_tokens"),
             reasoning_tokens_actual=usage_info.get("reasoning_tokens"),
+            tenant_id=tenant_id,
         )
         _record_proxy_metrics(model, usage_info, cost_actual, overhead_ms, tokens_baseline_est)
         return _reply(api, resp)
@@ -200,7 +228,7 @@ async def _handle_chat(request: Request, api: str) -> Response:
     tokens_actual, cost_actual = proxy_gateway.raw_usage(resp)
     usage_info = proxy_gateway.raw_usage_breakdown(resp)
     if "P9" in policy.enabled:
-        await cache.store(model, body, resp)
+        await cache.store(model, body, resp, tenant_id=tenant_id)
     await ledger.record(
         session_id, policy.mode, model, False, False,
         tokens_baseline_est, tokens_actual, 0.0, cost_actual,
@@ -208,6 +236,7 @@ async def _handle_chat(request: Request, api: str) -> Response:
         prompt_tokens_actual=usage_info.get("prompt_tokens"),
         completion_tokens_actual=usage_info.get("completion_tokens"),
         reasoning_tokens_actual=usage_info.get("reasoning_tokens"),
+        tenant_id=tenant_id,
     )
     _record_proxy_metrics(model, usage_info, cost_actual, overhead_ms, tokens_baseline_est)
     return _reply(api, resp)
@@ -242,9 +271,49 @@ def build_proxy_router(app):  # type: ignore[no-untyped-def]
         optimized, reports = run_chain(body, policy)
         return JSONResponse({"request": optimized, "reports": reports, "mode": policy.mode})
 
+    @router.post("/v1/keys/verify", response_model=None)
+    async def verify_key(request: Request) -> JSONResponse:
+        """Minimal BYOK key/model ping; never echoes secrets."""
+        api_key, model_override, _ = resolve_byok_context(
+            request, route_kind="app", require_key_if_strict=False
+        )
+        if not api_key:
+            return JSONResponse(
+                {"ok": False, "error": "missing_api_key", "hint": "Provide x-provider-api-key header."},
+                status_code=401,
+            )
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        body_model = body.get("model") if isinstance(body, dict) else None
+        target_model = validate_byok_model(body_model) or model_override
+        settings = request.app.state.settings
+        tenant_id = derive_tenant_id(api_key, settings.server_tenant_salt)
+        try:
+            res = call_gateway(
+                request.app.state.gateway,
+                "classifier",
+                [{"role": "user", "content": "ping"}],
+                api_key=api_key,
+                model_override=target_model,
+            )
+        except GatewayRateLimited as exc:
+            return JSONResponse(
+                {"ok": False, "error": redact_secrets(str(exc))[:200]}, status_code=429
+            )
+        except GatewayError as exc:
+            return JSONResponse(
+                {"ok": False, "error": redact_secrets(str(exc))[:200]}, status_code=502
+            )
+        return JSONResponse({"ok": True, "model": res.model, "tenant_id": tenant_id})
+
     @router.get("/stats")
     async def stats(request: Request) -> JSONResponse:
+        _, _, tenant_id = resolve_byok_context(
+            request, route_kind="app", require_key_if_strict=False
+        )
         ledger = SavingsLedger(request.app.state.pool)
-        return JSONResponse(await ledger.stats())
+        return JSONResponse(await ledger.stats(tenant_id=tenant_id))
 
     return router

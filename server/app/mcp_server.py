@@ -5,14 +5,55 @@ Run: python -m app.mcp_server   (stdio transport; API_BASE points at the API)
 from __future__ import annotations
 
 import os
+from typing import Any
 
 import httpx
 from mcp.server.mcpserver import MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
 
 API_BASE = os.environ.get("API_BASE", "http://127.0.0.1:8001")
 BEARER = os.environ.get("API_BEARER_TOKEN", "")
 
 mcp = MCPServer("query-optimizer")
+_inprocess_app: Any = None
+
+
+def set_inprocess_app(app: Any) -> None:
+    """Bind the FastAPI app for zero-loopback ASGI transport when mounted in-process."""
+    global _inprocess_app
+    _inprocess_app = app
+
+
+def build_transport_security() -> TransportSecuritySettings:
+    hosts_env = os.environ.get("ALLOWED_HOSTS", "").strip()
+    origins_env = os.environ.get("ALLOWED_ORIGINS", "").strip()
+    allowed_hosts = (
+        [h.strip() for h in hosts_env.split(",") if h.strip()]
+        if hosts_env
+        else ["localhost:*", "127.0.0.1:*", "testserver", "*.vercel.app"]
+    )
+    allowed_origins = (
+        [o.strip() for o in origins_env.split(",") if o.strip()]
+        if origins_env
+        else ["http://localhost:*", "http://127.0.0.1:*", "https://*.vercel.app"]
+    )
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=allowed_hosts,
+        allowed_origins=allowed_origins,
+    )
+
+
+def build_mcp_app():
+    """Build a fresh stateless Streamable HTTP ASGI app (exposes /mcp)."""
+    mcp._session_manager = None  # allow clean re-creation across create_app() calls
+    return mcp.streamable_http_app(
+        stateless_http=True,
+        transport_security=build_transport_security(),
+    )
+
+
+mcp_app = build_mcp_app()
 
 
 def _headers() -> dict:
@@ -28,10 +69,19 @@ async def _call(method: str, path: str, **kwargs: object) -> dict:
         extra = kwargs.pop("headers")
         if isinstance(extra, dict):
             headers.update(extra)
+    if _inprocess_app is not None:
+        transport = httpx.ASGITransport(app=_inprocess_app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://inprocess", timeout=120
+        ) as client:
+            resp = await client.request(method, path, headers=headers, **kwargs)  # type: ignore[arg-type]
+            resp.raise_for_status()
+            data: dict = resp.json()
+            return data
     async with httpx.AsyncClient(base_url=API_BASE, timeout=120) as client:
         resp = await client.request(method, path, headers=headers, **kwargs)  # type: ignore[arg-type]
         resp.raise_for_status()
-        data: dict = resp.json()
+        data = resp.json()
         return data
 
 

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Query Optimizer — AI Token Optimization Dashboard</title>
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css?v=wp26">
 </head>
 <body>
 <div class="stage">
@@ -53,6 +53,29 @@
         <div class="token-row">
           <input id="token-input" type="password" placeholder="Bearer token" aria-label="Bearer token">
           <button type="button" id="token-save" class="ghost">Save</button>
+        </div>
+        <div class="byok-wrap">
+          <button type="button" id="byok-btn" class="ghost" aria-expanded="false" aria-controls="byok-popover">BYOK key</button>
+          <div id="byok-popover" class="byok-popover hidden" role="dialog" aria-label="BYOK API key settings">
+            <div class="byok-title">Bring Your Own Key <span class="tag">sessionStorage</span></div>
+            <label class="byok-lbl" for="byok-model">Provider / Model (optional)</label>
+            <select id="byok-model">
+              <option value="">Default (server profile)</option>
+              <option value="gemini/gemini-3.5-flash-lite">gemini/gemini-3.5-flash-lite</option>
+              <option value="gemini/gemini-3.8-flash">gemini/gemini-3.8-flash</option>
+              <option value="groq/openai/gpt-oss-20b">groq/openai/gpt-oss-20b</option>
+              <option value="openai/gpt-4o-mini">openai/gpt-4o-mini</option>
+              <option value="anthropic/claude-3-5-haiku-latest">anthropic/claude-3-5-haiku-latest</option>
+            </select>
+            <label class="byok-lbl" for="byok-key-input">API key (never persisted to server)</label>
+            <input id="byok-key-input" type="password" placeholder="AIza… / sk-… / gsk_…" autocomplete="off">
+            <div class="byok-actions">
+              <button type="button" id="byok-save" class="primary">Use key</button>
+              <button type="button" id="byok-test" class="ghost">Test key</button>
+              <button type="button" id="byok-clear" class="ghost">Clear</button>
+            </div>
+            <div id="byok-status" class="muted" style="font-size:11px">No BYOK key active.</div>
+          </div>
         </div>
       </div>
     </header>
@@ -287,6 +310,6 @@
     </main>
   </div>
 </div>
-<script src="app.js"></script>
+<script src="app.js?v=wp26"></script>
 </body>
 </html>

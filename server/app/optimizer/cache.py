@@ -10,46 +10,61 @@ class ResponseCache:
     def __init__(self, pool) -> None:
         self.pool = pool
 
-    async def get(self, model: str, request: dict) -> dict | None:
-        key = cache_key(model, request, cache_version=self.version_for(model))
+    async def get(self, model: str, request: dict, tenant_id: str = "default") -> dict | None:
+        key = cache_key(model, request, cache_version=self.version_for(model, tenant_id), tenant_id=tenant_id)
         async with self.pool.connection() as conn, conn.cursor() as cur:
             await cur.execute(
-                "SELECT response FROM proxy_cache WHERE model = %s AND key_hash = %s "
-                "AND cache_version = 1",
-                (model, key),
+                "SELECT response FROM proxy_cache WHERE tenant_id = %s AND model = %s "
+                "AND key_hash = %s AND cache_version = 1",
+                (tenant_id, model, key),
             )
             row = await cur.fetchone()
         return dict(row[0]) if row else None
 
-    async def store(self, model: str, request: dict, response: dict) -> None:
-        key = cache_key(model, request, cache_version=self.version_for(model))
+    async def store(
+        self, model: str, request: dict, response: dict, tenant_id: str = "default"
+    ) -> None:
+        key = cache_key(model, request, cache_version=self.version_for(model, tenant_id), tenant_id=tenant_id)
         async with self.pool.connection() as conn, conn.cursor() as cur:
             await cur.execute(
-                "INSERT INTO proxy_cache (model, key_hash, response) VALUES (%s, %s, %s) "
+                "INSERT INTO proxy_cache (tenant_id, model, key_hash, response) VALUES (%s, %s, %s, %s) "
                 "ON CONFLICT (model, key_hash, cache_version) DO NOTHING",
-                (model, key, Jsonb(response)),
+                (tenant_id, model, key, Jsonb(response)),
             )
 
-    async def invalidate_model(self, model: str) -> int:
+    async def invalidate_model(self, model: str, tenant_id: str | None = None) -> int:
         """Bump the version for a model: old entries become unreachable (zero stale serves)."""
         async with self.pool.connection() as conn, conn.cursor() as cur:
-            await cur.execute(
-                "SELECT COALESCE(MAX(cache_version), 1) FROM proxy_cache WHERE model = %s",
-                (model,),
-            )
-            current = int((await cur.fetchone())[0])
-            await cur.execute("DELETE FROM proxy_cache WHERE model = %s", (model,))
+            if tenant_id is not None:
+                await cur.execute(
+                    "SELECT COALESCE(MAX(cache_version), 1) FROM proxy_cache "
+                    "WHERE tenant_id = %s AND model = %s",
+                    (tenant_id, model),
+                )
+                current = int((await cur.fetchone())[0])
+                await cur.execute(
+                    "DELETE FROM proxy_cache WHERE tenant_id = %s AND model = %s",
+                    (tenant_id, model),
+                )
+            else:
+                await cur.execute(
+                    "SELECT COALESCE(MAX(cache_version), 1) FROM proxy_cache WHERE model = %s",
+                    (model,),
+                )
+                current = int((await cur.fetchone())[0])
+                await cur.execute("DELETE FROM proxy_cache WHERE model = %s", (model,))
             count = cur.rowcount  # next key uses version+1: zero stale serves possible
-        self._next_version(model, current + 1)
+        self._next_version(model, current + 1, tenant_id=tenant_id or "default")
         return count
 
-    _versions: dict[str, int] = {}
+    _versions: dict[tuple[str, str], int] = {}
 
-    def _next_version(self, model: str, version: int) -> None:
-        self._versions[model] = max(self._versions.get(model, 1), version)
+    def _next_version(self, model: str, version: int, tenant_id: str = "default") -> None:
+        k = (tenant_id, model)
+        self._versions[k] = max(self._versions.get(k, 1), version)
 
-    def version_for(self, model: str) -> int:
-        return self._versions.get(model, 1)
+    def version_for(self, model: str, tenant_id: str = "default") -> int:
+        return self._versions.get((tenant_id, model), 1)
 
 
 class SavingsLedger:
@@ -65,23 +80,40 @@ class SavingsLedger:
         completion_tokens_actual: int | None = None,
         reasoning_tokens_actual: int | None = None,
         demo: bool = False,
+        tenant_id: str = "default",
     ) -> None:
         table = "proxy_demo_requests" if demo else "proxy_requests"
         async with self.pool.connection() as conn, conn.cursor() as cur:
-            await cur.execute(
-                f"INSERT INTO {table} (session_id, mode, model, cache_hit, passthrough, "
-                f"tokens_baseline_est, tokens_actual, cost_baseline_est, cost_actual, latency_ms, "
-                f"pass_reports, prompt_tokens_actual, completion_tokens_actual, reasoning_tokens_actual) "
-                f"VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                (
-                    session_id, mode, model, cache_hit, passthrough,
-                    tokens_baseline_est, tokens_actual, cost_baseline_est, cost_actual,
-                    latency_ms, Jsonb(pass_reports),
-                    prompt_tokens_actual, completion_tokens_actual, reasoning_tokens_actual,
-                ),
-            )
+            if demo:
+                await cur.execute(
+                    f"INSERT INTO {table} (session_id, mode, model, cache_hit, passthrough, "
+                    f"tokens_baseline_est, tokens_actual, cost_baseline_est, cost_actual, latency_ms, "
+                    f"pass_reports, prompt_tokens_actual, completion_tokens_actual, reasoning_tokens_actual) "
+                    f"VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (
+                        session_id, mode, model, cache_hit, passthrough,
+                        tokens_baseline_est, tokens_actual, cost_baseline_est, cost_actual,
+                        latency_ms, Jsonb(pass_reports),
+                        prompt_tokens_actual, completion_tokens_actual, reasoning_tokens_actual,
+                    ),
+                )
+            else:
+                await cur.execute(
+                    f"INSERT INTO {table} (session_id, mode, model, cache_hit, passthrough, "
+                    f"tokens_baseline_est, tokens_actual, cost_baseline_est, cost_actual, latency_ms, "
+                    f"pass_reports, prompt_tokens_actual, completion_tokens_actual, reasoning_tokens_actual, "
+                    f"tenant_id) "
+                    f"VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (
+                        session_id, mode, model, cache_hit, passthrough,
+                        tokens_baseline_est, tokens_actual, cost_baseline_est, cost_actual,
+                        latency_ms, Jsonb(pass_reports),
+                        prompt_tokens_actual, completion_tokens_actual, reasoning_tokens_actual,
+                        tenant_id,
+                    ),
+                )
 
-    async def stats(self) -> dict:
+    async def stats(self, tenant_id: str = "default") -> dict:
         async with self.pool.connection() as conn, conn.cursor() as cur:
             await cur.execute(
                 "SELECT COUNT(*), "
@@ -93,7 +125,8 @@ class SavingsLedger:
                 "COALESCE(SUM(completion_tokens_actual), 0), "
                 "COALESCE(SUM(reasoning_tokens_actual), 0), "
                 "SUM(CASE WHEN prompt_tokens_actual IS NULL THEN 1 ELSE 0 END) "
-                "FROM proxy_requests"
+                "FROM proxy_requests WHERE tenant_id = %s",
+                (tenant_id,),
             )
             row = await cur.fetchone()
         n, base, actual, hits, passthroughs, comp, reas, excl = row
@@ -116,11 +149,12 @@ class SavingsLedger:
     RANGE_INTERVALS = {"1h": "1 minute", "24h": "30 minutes", "7d": "6 hours"}
     RANGE_SPANS = {"1h": "1 hour", "24h": "24 hours", "7d": "7 days"}
 
-    async def series(self, rng: str, demo: bool = False) -> list[dict]:
+    async def series(self, rng: str, demo: bool = False, tenant_id: str = "default") -> list[dict]:
         """Time buckets for the range: baseline-est vs actual, hits, latency."""
         bucket = self.RANGE_INTERVALS.get(rng, "30 minutes")
         span = {"1h": "1 hour", "24h": "24 hours", "7d": "7 days"}[rng]
         table = "proxy_demo_requests" if demo else "proxy_requests"
+        t_filter = "" if demo else "AND tenant_id = %s "
         q = (
             f"SELECT date_bin(make_interval(secs => %s), created_at, '2000-01-01') AS b, "
             f"COALESCE(SUM(CASE WHEN prompt_tokens_actual IS NOT NULL "
@@ -131,12 +165,13 @@ class SavingsLedger:
             f"percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms), "
             f"COALESCE(SUM(completion_tokens_actual), 0), "
             f"COALESCE(SUM(reasoning_tokens_actual), 0) "
-            f"FROM {table} WHERE created_at > now() - INTERVAL '{span}' "
+            f"FROM {table} WHERE created_at > now() - INTERVAL '{span}' {t_filter}"
             f"GROUP BY b ORDER BY b"
         )
         secs = {"1 minute": 60, "30 minutes": 1800, "6 hours": 21600}[bucket]
+        params: tuple = (secs,) if demo else (secs, tenant_id)
         async with self.pool.connection() as conn, conn.cursor() as cur:
-            await cur.execute(q, (secs,))
+            await cur.execute(q, params)
             rows = await cur.fetchall()
         return [
             {
@@ -155,36 +190,41 @@ class SavingsLedger:
             for r in rows
         ]
 
-    async def passes(self, rng: str, demo: bool = False) -> list[dict]:
+    async def passes(self, rng: str, demo: bool = False, tenant_id: str = "default") -> list[dict]:
         span = {"1h": "1 hour", "24h": "24 hours", "7d": "7 days"}[rng]
         table = "proxy_demo_requests" if demo else "proxy_requests"
+        t_filter = "" if demo else "AND tenant_id = %s "
         q = (
             f"SELECT pr->>'pass', SUM((pr->>'tokens_before_est')::int - "
             f"(pr->>'tokens_after_est')::int), COUNT(*) FROM {table}, "
             f"jsonb_array_elements(pass_reports) pr "
-            f"WHERE created_at > now() - INTERVAL '{span}' "
+            f"WHERE created_at > now() - INTERVAL '{span}' {t_filter}"
             f"AND COALESCE(pr->>'skipped','') = '' "
             f"GROUP BY pr->>'pass' ORDER BY 2 DESC"
         )
+        params: tuple | None = None if demo else (tenant_id,)
         async with self.pool.connection() as conn, conn.cursor() as cur:
-            await cur.execute(q)
+            await cur.execute(q, params)
             rows = await cur.fetchall()
         return [{"pass": r[0], "tokens_saved_est": max(0, int(r[1] or 0)), "uses": int(r[2])}
                 for r in rows]
 
-    async def recent(self, demo: bool = False, limit: int = 50, offset: int = 0) -> dict:
+    async def recent(
+        self, demo: bool = False, limit: int = 50, offset: int = 0, tenant_id: str = "default"
+    ) -> dict:
         table = "proxy_demo_requests" if demo else "proxy_requests"
+        where = "" if demo else "WHERE tenant_id = %s "
+        count_params: tuple | None = None if demo else (tenant_id,)
+        list_params: tuple = (limit, offset) if demo else (tenant_id, limit, offset)
         async with self.pool.connection() as conn, conn.cursor() as cur:
-            await cur.execute(
-                f"SELECT COUNT(*) FROM {table}",
-            )
+            await cur.execute(f"SELECT COUNT(*) FROM {table} {where}", count_params)
             total = int((await cur.fetchone())[0])
             await cur.execute(
                 f"SELECT created_at, model, mode, tokens_baseline_est, COALESCE(tokens_actual,0), "
                 f"pass_reports, cache_hit, passthrough, latency_ms, "
                 f"prompt_tokens_actual, completion_tokens_actual, reasoning_tokens_actual FROM {table} "
-                f"ORDER BY created_at DESC LIMIT %s OFFSET %s",
-                (limit, offset),
+                f"{where}ORDER BY created_at DESC LIMIT %s OFFSET %s",
+                list_params,
             )
             rows = await cur.fetchall()
         items = []
@@ -212,9 +252,10 @@ class SavingsLedger:
             })
         return {"total": total, "items": items}
 
-    async def summary(self, rng: str, demo: bool = False) -> dict:
+    async def summary(self, rng: str, demo: bool = False, tenant_id: str = "default") -> dict:
         span = {"1h": "1 hour", "24h": "24 hours", "7d": "7 days"}[rng]
         table = "proxy_demo_requests" if demo else "proxy_requests"
+        t_filter = "" if demo else "AND tenant_id = %s "
         q = (
             f"SELECT "
             f"COALESCE(SUM(CASE WHEN prompt_tokens_actual IS NOT NULL "
@@ -226,8 +267,8 @@ class SavingsLedger:
             f"COALESCE(SUM(cost_actual), 0), "
             f"COUNT(cost_actual), "
             f"percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms), "
-            f"SUM(CASE WHEN pass_reports::text LIKE '%invalid_after_pass%' THEN 1 ELSE 0 END), "
-            f"SUM(CASE WHEN pass_reports::text LIKE '%invalid_original%' THEN 1 ELSE 0 END), "
+            f"SUM(CASE WHEN STRPOS(pass_reports::text, 'invalid_after_pass') > 0 THEN 1 ELSE 0 END), "
+            f"SUM(CASE WHEN STRPOS(pass_reports::text, 'invalid_original') > 0 THEN 1 ELSE 0 END), "
             f"COALESCE(SUM(completion_tokens_actual), 0), "
             f"COALESCE(SUM(reasoning_tokens_actual), 0), "
             f"SUM(CASE WHEN prompt_tokens_actual IS NULL THEN 1 ELSE 0 END), "
@@ -240,25 +281,26 @@ class SavingsLedger:
             f"THEN tokens_baseline_est ELSE 0 END), 0), "
             f"COALESCE(SUM(CASE WHEN NOT cache_hit AND prompt_tokens_actual IS NOT NULL "
             f"THEN prompt_tokens_actual ELSE 0 END), 0) "
-            f"FROM {table} WHERE created_at > now() - INTERVAL '{span}'"
+            f"FROM {table} WHERE created_at > now() - INTERVAL '{span}' {t_filter}"
         )
         q_modes = (
             f"SELECT COALESCE(mode, 'unknown'), COUNT(*) FROM {table} "
-            f"WHERE created_at > now() - INTERVAL '{span}' GROUP BY 1"
+            f"WHERE created_at > now() - INTERVAL '{span}' {t_filter}GROUP BY 1"
         )
         q_pass_saved = (
             f"SELECT COALESCE(SUM(GREATEST(0, (pr->>'tokens_before_est')::int - "
             f"(pr->>'tokens_after_est')::int)), 0) "
             f"FROM {table}, jsonb_array_elements(pass_reports) pr "
-            f"WHERE created_at > now() - INTERVAL '{span}' "
+            f"WHERE created_at > now() - INTERVAL '{span}' {t_filter}"
             f"AND COALESCE(pr->>'skipped','') = ''"
         )
+        params: tuple | None = None if demo else (tenant_id,)
         async with self.pool.connection() as conn, conn.cursor() as cur:
-            await cur.execute(q)
+            await cur.execute(q, params)
             r = await cur.fetchone()
-            await cur.execute(q_modes)
+            await cur.execute(q_modes, params)
             modes_rows = await cur.fetchall()
-            await cur.execute(q_pass_saved)
+            await cur.execute(q_pass_saved, params)
             pass_saved_row = await cur.fetchone()
 
         (
@@ -268,14 +310,17 @@ class SavingsLedger:
         ) = r
         pass_saved_est = int((pass_saved_row or (0,))[0] or 0)
         saved = int(base) - int(actual)
+        tokens_saved_out = saved if measured else 0
         pct = round(100 * saved / base, 1) if (base and measured) else 0.0
         by_mode = {row[0]: int(row[1]) for row in modes_rows}
         cache_base_i = int(cache_base or 0)
         cache_actual_i = int(cache_actual or 0)
+        cache_saved_est = (cache_base_i - cache_actual_i) if measured else 0
+        residual_delta = tokens_saved_out - cache_saved_est - pass_saved_est
 
         return {
             "range": rng,
-            "tokens_saved_est": saved if measured else 0,
+            "tokens_saved_est": tokens_saved_out,
             "tokens_saved_pct_est": pct,
             "prompt_tokens_baseline_est": int(base),
             "prompt_tokens_actual": int(actual),
@@ -289,11 +334,12 @@ class SavingsLedger:
             "cache_hit_rate": round(100 * hits / n, 1) if n else 0.0,
             "cache_hit_baseline_est": cache_base_i,
             "cache_hit_prompt_actual": cache_actual_i,
-            "cache_hit_tokens_saved_est": cache_base_i - cache_actual_i,
+            "cache_hit_tokens_saved_est": cache_saved_est,
             "non_cache_requests": int(n) - int(hits),
             "non_cache_baseline_est": int(non_cache_base or 0),
             "non_cache_prompt_actual": int(non_cache_actual or 0),
             "pass_tokens_saved_est": pass_saved_est,
+            "residual_tokens_delta_est": residual_delta,
             "passthroughs": int(passthroughs),
             "invalid_after_pass_events": int(inv_ap or 0),
             "invalid_original_events": int(inv_orig or 0),

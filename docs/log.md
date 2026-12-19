@@ -911,6 +911,9 @@ $ make test
 $ .venv/Scripts/python.exe -m ruff check --no-cache .
 All checks passed!
 
+$ .venv/Scripts/python.exe -m mypy --no-incremental --cache-dir "C:\Users\Admin\AppData\Local\Temp\mypy_cache_wp26" server/app
+Success: no issues found in 63 source files
+
 $ .venv/Scripts/python.exe -m mypy --cache-dir ... server/app
 Success: no issues found in 63 source files
 
@@ -966,6 +969,9 @@ $ make test
 
 $ .venv/Scripts/python.exe -m ruff check --no-cache .
 All checks passed!
+
+$ .venv/Scripts/python.exe -m mypy --no-incremental --cache-dir "C:\Users\Admin\AppData\Local\Temp\mypy_cache_wp26" server/app
+Success: no issues found in 63 source files
 
 $ .venv/Scripts/python.exe -m mypy --no-incremental --cache-dir "C:\Users\Admin\AppData\Local\Temp\mypy_cache_qo" server/app
 Success: no issues found in 63 source files
@@ -1052,6 +1058,9 @@ $ .venv/Scripts/python.exe -m pytest
 $ .venv/Scripts/python.exe -m ruff check --no-cache .
 All checks passed!
 
+$ .venv/Scripts/python.exe -m mypy --no-incremental --cache-dir "C:\Users\Admin\AppData\Local\Temp\mypy_cache_wp26" server/app
+Success: no issues found in 63 source files
+
 $ .venv/Scripts/python.exe -m mypy --no-incremental --cache-dir "C:\Users\Admin\AppData\Local\Temp\mypy_cache_wp23" server/app
 Success: no issues found in 63 source files
 
@@ -1116,6 +1125,9 @@ $ node --check "server/app/ui/app.js"
 
 $ .venv/Scripts/python.exe -m ruff check --no-cache .
 All checks passed!
+
+$ .venv/Scripts/python.exe -m mypy --no-incremental --cache-dir "C:\Users\Admin\AppData\Local\Temp\mypy_cache_wp26" server/app
+Success: no issues found in 63 source files
 
 $ .venv/Scripts/python.exe -m mypy --no-incremental --cache-dir "C:\Users\Admin\AppData\Local\Temp\mypy_cache_wp24" server/app
 Success: no issues found in 63 source files
@@ -1186,6 +1198,9 @@ $ docker compose stop worker
 $ .venv/Scripts/python.exe -m ruff check --no-cache .
 All checks passed!
 
+$ .venv/Scripts/python.exe -m mypy --no-incremental --cache-dir "C:\Users\Admin\AppData\Local\Temp\mypy_cache_wp26" server/app
+Success: no issues found in 63 source files
+
 $ .venv/Scripts/python.exe -m mypy --no-incremental --cache-dir "C:\Users\Admin\AppData\Local\Temp\mypy_cache_wp25" server/app
 Success: no issues found in 63 source files
 
@@ -1196,4 +1211,68 @@ $ .venv/Scripts/python.exe -m pytest -q --cov=app.pipeline --cov=app.schemas --c
 TOTAL                                     764     81    89%
 Required test coverage of 80% reached. Total coverage: 89.40%
 213 passed, 2 warnings in 53.93s
+```
+
+
+## WP26 — Hardening, BYOK + tenant_id isolation, in-app /mcp, Vercel+Neon readiness, and UI polish (2026-12-19)
+
+**Date:** 2026-12-19
+**Status:** DONE (`007_byok_tenant.sql` applied against live Postgres; 220 passed, `ui-smoke` 25 passed, ruff + mypy clean, coverage 90.10% ≥ 80% gate).
+
+### What was done
+- **Targeted WP24 UI + local dev fixes (Zentra layout preserved):**
+  - **Savings reconciliation (`2,156` saved vs `P9: 50` + `Passes: 0`):** Read-only inspection of live `proxy_requests` showed `agg: (64, 4152, 2224, -158, 2086)`: `tokens_baseline_est` uses `chars/4` of JSON-serialized `messages` (e.g. `905` est vs `207` provider `prompt_tokens_actual` on `gemini/gemini-3.5-flash-lite`), and on cache hits `prompt_tokens_actual` stores the original provider count (e.g. `52` est vs `116` actual). Added `residual_tokens_delta_est` to `SavingsLedger.summary()`, `_compact_facts()` / `_deterministic_answer()` / `_deterministic_insight()`, and a 3rd `Tokenizer/residual` split pill in `renderFunnel()` so `cache_hit_tokens_saved_est + pass_tokens_saved_est + residual_tokens_delta_est == tokens_saved_est` always holds.
+  - Fixed `Daily insight` badge text in `server/app/ui/app.js` from `live · cached` to `deterministic · cached` for `deterministic_fallback`.
+  - Fixed clipped `Estimated Ledger, last 24h` subtitle (`margin-top: 2px` on `.ask-chips`) and tightened the blank gap above `Prompt tokens saved` (`justify-content: flex-start; gap: 8px` on `.hero-card`) in `server/app/ui/styles.css`.
+  - Fixed `Baseline-est vs actual tokens` sparse rendering (`nonZeroIndices.length <= 2` uses grouped vertical bars) and clamped Y-axis values/coordinates cleanly at `0` (`Math.max(0, ...)`, `Math.min(99, Math.max(1, ...))`).
+  - Added `?v=wp26` cache-busting query strings on `styles.css` and `app.js` in `server/app/ui/index.html` and `Cache-Control: no-cache` on `/ui/index.html` in `server/app/main.py`.
+  - Updated `/healthz` in `server/app/main.py` to log safe exception type + redacted message instead of silently swallowing errors.
+  - Added Windows-safe `scripts/run_api_local.py` launching `uvicorn` inside an explicit `asyncio.SelectorEventLoop` (`loop="none"`).
+- **Migration `007_byok_tenant.sql` + tenant isolation:**
+  - Added `tenant_id TEXT NOT NULL DEFAULT 'default'` + indexes on `sessions`, `proxy_requests`, `proxy_cache`, and `daily_spend` (composite PK `(day, tenant_id)` and per-tenant `(tenant_id, idempotency_key)` unique index).
+  - Added `derive_tenant_id(api_key, salt)` (HMAC-SHA256 with `SERVER_TENANT_SALT`) in `server/app/security.py`.
+  - Scoped `repos.py`, `main.py`, `cache.py` (`cache_key` includes `tenant_id`), `ui_api.py` (including `insights_cache` keyed by `(tenant_id, date, range, demo)`), `router.py`, and daily spend caps by `tenant_id`. Kept `proxy_demo_requests` isolated and visible without a key.
+- **BYOK per-call `api_key=` (zero `os.environ` mutation):**
+  - Added `call_gateway` and `ScopedGateway` in `server/app/gateway/base.py`, plus `api_key=` and `model_override=` in `LiteLLMGateway` and `proxy_gateway.py`.
+  - Added `auth_mode`, `allow_server_key`, `server_tenant_salt`, `serverless_pipeline`, `allowed_hosts`, `allowed_origins` to `server/app/settings.py`.
+  - Implemented `resolve_byok_context()` header resolution (`Authorization: Bearer` / `x-provider-api-key` on `/v1/chat/completions`, `x-api-key` / `x-provider-api-key` on `/v1/messages`, `x-provider-api-key` + prefix-validated `x-model` on `/sessions`, `/speech/lint`, `/ui/api/ask`, `/ui/api/insights`) returning `401` with JSON hint when `ALLOW_SERVER_KEY=false` and no key is supplied.
+  - Added `POST /v1/keys/verify`, `redact_secrets()` / `redact_headers()`, and a compact **BYOK Key Popover** (`sessionStorage` only) in the UI top bar.
+- **Streamable HTTP `/mcp` mounted inside FastAPI:**
+  - Added `build_mcp_app()`, `build_transport_security()` (`ALLOWED_HOSTS` / `ALLOWED_ORIGINS`), and zero-loopback `set_inprocess_app()` ASGI transport in `server/app/mcp_server.py`.
+  - Entered `mcp.session_manager.run()` in FastAPI `lifespan` and mounted `build_mcp_app()` at `/` after all FastAPI routes.
+  - Updated `evals/agents/mcp_client.py` to use `MCP_SESSION_ID` or auto-discover the latest `ready` session from `/sessions`, skipping `get_context` cleanly when none exists.
+- **Vercel Hobby + Neon Free readiness & audit notes:**
+  - Updated `pyproject.toml` (`[tool.vercel]`), created `vercel.json` (`maxDuration: 300`, `excludeFiles`), and added `connect_kwargs()` (`connect_timeout=10`, `prepare_threshold=None` for `-pooler` DSNs) in `db.py` / `migrate.py`.
+  - Added `SERVERLESS_PIPELINE` (`VERCEL=1`) execution inside `GET /sessions/{id}/events` (`api_sse.py` + `JobsRepo.claim_for_session`) emitting an immediate `: heartbeat\n\n` while keeping `worker.py` intact when disabled.
+  - Confirmed `prompts/lint/v1.md` + `server/app/speech/validate.py` lines 124–144 explicitly supersede self-corrections so `contradictions=0` on WP25's synthetic self-correcting transcript was expected behavior. P10 remains honestly documented as not implemented.
+- **Tests (`server/tests/test_wp26.py`):** FakeGateway only, covering tenant derivation/redaction, per-call `api_key` without `os.environ` mutation, strict BYOK 401 + `/v1/keys/verify`, cross-tenant proxy/session/insights isolation + savings reconciliation, in-app `/mcp` without shadowing `/healthz`, `SERVERLESS_PIPELINE=true` SSE execution, and UI/JS/Neon checks.
+
+### Verify
+```
+$ docker compose stop worker
+ Container queryoptimizer-worker-2 Stopping
+ Container queryoptimizer-worker-1 Stopping
+ Container queryoptimizer-worker-1 Stopped
+ Container queryoptimizer-worker-2 Stopped
+
+$ make migrate
+applied 007_byok_tenant.sql
+migrations up to date (1 applied)
+
+$ make ui-smoke
+25 passed in 13.62s
+
+$ make test
+220 passed, 2 warnings in 94.73s (0:01:34)
+
+$ .venv/Scripts/python.exe -m ruff check --no-cache .
+All checks passed!
+
+$ .venv/Scripts/python.exe -m mypy --no-incremental --cache-dir "C:\Users\Admin\AppData\Local\Temp\mypy_cache_wp26" server/app
+Success: no issues found in 63 source files
+
+$ make coverage
+TOTAL                                     788     78    90%
+Required test coverage of 80% reached. Total coverage: 90.10%
+220 passed, 2 warnings in 94.69s (0:01:34)
 ```

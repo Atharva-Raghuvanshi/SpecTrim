@@ -65,10 +65,16 @@ docs/AGENT_RULES.md, docs/log.md (last ~30 lines), and this file.
   `NOT MEASURED (free-tier ₹0 scope)` with paid/BYOK CLI commands in `evals/REPORT.md`.
   Dead `evals/BENCHMARK_STATUS.md` link removed from `README.md`. 213 passed, ruff+mypy clean,
   coverage 89.40% (≥80%).
-- [ ] **WP26 — Hardening & fix-ups.** `/mcp` route fix (FastAPI proxy to the mcp service or
-  corrected Connect snippets) + test; README `evals/BENCHMARK_STATUS.md` link fix; optional:
-  p95 latency mitigation via chunked scanning. P10 stays honestly declared not-implemented unless
-  trivially completable.
+- [x] **WP26 — Hardening, BYOK + `tenant_id` isolation, in-app `/mcp`, Vercel+Neon readiness, and UI polish.**
+  `007_byok_tenant.sql` (`tenant_id` on `sessions`, `proxy_requests`, `proxy_cache`, `daily_spend`);
+  per-call `api_key=` across gateway/proxy/speech/UI without `os.environ` mutation; `AUTH_MODE=byok`,
+  `ALLOW_SERVER_KEY`, `POST /v1/keys/verify`, `redact_secrets`/`redact_headers`, compact BYOK Key Popover;
+  stateless Streamable HTTP `/mcp` mounted inside FastAPI (`mcp.session_manager.run()` in `lifespan`,
+  zero-loopback in-process ASGI transport, `evals/agents/mcp_client.py` auto-discovery);
+  Vercel+Neon readiness (`pyproject.toml`, `vercel.json`, `connect_kwargs`, `SERVERLESS_PIPELINE` SSE);
+  WP24 UI fixes (savings residual reconciliation, `deterministic · cached` badge, subtitle/gap spacing,
+  sparse non-zero bar rendering + Y=0 clamp, `?v=wp26` + `no-cache`, `/healthz` safe error logging,
+  Windows `scripts/run_api_local.py`). P10 stays honestly declared not-implemented.
 - [ ] **WP27 — Free deployment + demo video + report.** Render free tier (api+ui, worker, MCP
   service) + Neon free Postgres; observability stack run locally for the video. Fallbacks:
   Hugging Face Spaces (Docker) or Oracle Always-Free VM with existing compose. DEPLOY.md free-hosting

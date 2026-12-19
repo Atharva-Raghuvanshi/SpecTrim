@@ -14,14 +14,26 @@ from pydantic import BaseModel, Field
 from app import winloop  # noqa: F401  (must run before asyncio/psycopg on Windows)
 from app.api_sse import sse_response
 from app.exports import to_markdown, to_openapi_yaml
-from app.gateway.base import Gateway, GatewayError, GatewayRateLimited
+from app.gateway.base import Gateway, GatewayError, GatewayRateLimited, ScopedGateway
 from app.gateway.config import load_models_config
 from app.gateway.litellm_gateway import LiteLLMGateway
+from app.mcp_server import build_mcp_app, mcp, set_inprocess_app
 from app.observability import REQUESTS, SESSIONS_CREATED, get_logger, setup_logging, trace_id_var
 from app.optimizer.router import build_proxy_router
-from app.pipeline.orchestrator import PipelineContext, cancel_session
+from app.pipeline.orchestrator import (
+    PipelineContext,
+    cancel_session,
+    run_pipeline_job,
+    run_revision_job,
+)
 from app.pipeline.states import InvalidTransition
-from app.security import SlidingWindowRateLimiter, enforce_daily_spend, require_bearer
+from app.security import (
+    SlidingWindowRateLimiter,
+    enforce_daily_spend,
+    redact_secrets,
+    require_bearer,
+    resolve_byok_context,
+)
 from app.settings import Settings, get_settings
 from app.speech.lint import lint_transcript, transcript_problem
 from app.speech.readiness import calculate_readiness_score
@@ -66,11 +78,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.rate_limiter = SlidingWindowRateLimiter(
         getattr(settings, "rate_limit_per_min", 30)
     )
+    app.state.ephemeral_keys = {}
     setup_logging(settings.log_level)
     apply_migrations(settings.database_url)
     app.state.pool = await open_pool(settings.database_url)
     app.state.gateway = build_gateway(settings)
-    yield
+    set_inprocess_app(app)
+    async with mcp.session_manager.run():
+        yield
     await close_pool()
 
 
@@ -87,10 +102,18 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
 
         app.router.lifespan_context = patched
 
-    def ctx(request: Request) -> PipelineContext:
+    def ctx(
+        request: Request,
+        *,
+        api_key: str | None = None,
+        model_override: str | None = None,
+    ) -> PipelineContext:
         settings: Settings = request.app.state.settings
+        gw = request.app.state.gateway
+        if api_key is not None or model_override is not None:
+            gw = ScopedGateway(gw, api_key=api_key, model_override=model_override)
         return PipelineContext(
-            request.app.state.pool, request.app.state.gateway, settings.max_questions_per_round
+            request.app.state.pool, gw, settings.max_questions_per_round
         )
 
     def repos(request: Request) -> dict:
@@ -114,6 +137,8 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
             trace_id_var.reset(token)
         REQUESTS.labels(request.method, request.url.path, str(response.status_code)).inc()
         response.headers["X-Trace-Id"] = tid
+        if request.url.path in ("/ui", "/ui/", "/ui/index.html"):
+            response.headers["Cache-Control"] = "no-cache"
         return response
 
     @app.get("/metrics")
@@ -130,7 +155,12 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
                 async with pool.connection() as conn:
                     async with conn.cursor() as cur:
                         await cur.execute("SELECT 1")
-            except Exception:
+            except Exception as exc:
+                get_logger("api").warning(
+                    "healthz_db_error",
+                    exc_type=type(exc).__name__,
+                    error=redact_secrets(str(exc))[:200],
+                )
                 return PlainTextResponse("DB unreachable", status_code=503)
         return PlainTextResponse("OK")
 
@@ -143,19 +173,23 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
         problem = transcript_problem(body.transcript)
         if problem is not None:
             raise HTTPException(422, problem)
+        api_key, model_override, tenant_id = resolve_byok_context(request, route_kind="app")
         settings: Settings = request.app.state.settings
         request.app.state.rate_limiter.check(
             request.client.host if request.client else "anon"
         )
         sessions = repos(request)["sessions"]
-        await enforce_daily_spend(sessions, settings.spend_cap_usd_per_day)
+        await enforce_daily_spend(sessions, settings.spend_cap_usd_per_day, tenant_id=tenant_id)
+        gw = ScopedGateway(
+            request.app.state.gateway, api_key=api_key, model_override=model_override
+        )
         try:
-            lint, res = lint_transcript(request.app.state.gateway, body.transcript)
+            lint, res = lint_transcript(gw, body.transcript)
         except GatewayRateLimited as exc:
-            raise HTTPException(429, str(exc)) from exc
+            raise HTTPException(429, redact_secrets(str(exc))) from exc
         except GatewayError as exc:
-            raise HTTPException(502, str(exc)) from exc
-        await sessions.add_daily_spend(res.cost_usd or 0.0)
+            raise HTTPException(502, redact_secrets(str(exc))) from exc
+        await sessions.add_daily_spend(res.cost_usd or 0.0, tenant_id=tenant_id)
         get_logger("api").info(
             "speech_lint_completed",
             length=len(body.transcript),
@@ -187,15 +221,19 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
             problem = transcript_problem(body.idea)
             if problem is not None:
                 raise HTTPException(422, problem)
+        api_key, model_override, tenant_id = resolve_byok_context(request, route_kind="app")
         settings: Settings = request.app.state.settings
         request.app.state.rate_limiter.check(
             request.client.host if request.client else "anon"
         )
         r = repos(request)
-        await enforce_daily_spend(r["sessions"], settings.spend_cap_usd_per_day)
+        await enforce_daily_spend(r["sessions"], settings.spend_cap_usd_per_day, tenant_id=tenant_id)
         session_id, created = await r["sessions"].create_idempotent(
-            body.idea, idempotency_key, input_type=body.input_type
+            body.idea, idempotency_key, input_type=body.input_type, tenant_id=tenant_id
         )
+        if api_key or model_override:
+            keys_map = getattr(request.app.state, "ephemeral_keys", {})
+            keys_map[session_id] = (api_key, model_override)
         if created:
             SESSIONS_CREATED.inc()
             if body.input_type == "transcript":
@@ -206,40 +244,46 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
                 event_payload = {"idea": body.idea[:200]}
             await r["events"].append(session_id, "session_created", event_payload)
             await r["jobs"].enqueue(session_id)
-        session = await r["sessions"].get(session_id)
+        session = await r["sessions"].get(session_id, tenant_id=tenant_id)
+        assert session is not None
         code = 201 if created else 200
         return JSONResponse({"id": session_id, "status": session["status"]}, status_code=code)
 
     @app.get("/sessions")
     async def list_sessions(request: Request, limit: int = 50) -> JSONResponse:
-        pool = request.app.state.pool
-        async with pool.connection() as conn, conn.cursor() as cur:
-            await cur.execute(
-                "SELECT id, status, current_version, idea, created_at FROM sessions "
-                "ORDER BY created_at DESC LIMIT %s",
-                (limit,),
-            )
-            rows = await cur.fetchall()
+        _, _, tenant_id = resolve_byok_context(
+            request, route_kind="app", require_key_if_strict=False
+        )
+        rows = await repos(request)["sessions"].list_recent(tenant_id=tenant_id, limit=limit)
         return JSONResponse({"sessions": [
-            {"id": r[0], "status": r[1], "current_version": r[2],
-             "idea": r[3][:80], "created_at": r[4].isoformat()} for r in rows
+            {"id": r["id"], "status": r["status"], "current_version": r["current_version"],
+             "idea": r["idea"][:80], "created_at": r["created_at"]} for r in rows
         ]})
 
     @app.get("/sessions/{session_id}")
     async def get_session(session_id: str, request: Request) -> JSONResponse:
-        session = await repos(request)["sessions"].get(session_id)
+        _, _, tenant_id = resolve_byok_context(
+            request, route_kind="app", require_key_if_strict=False
+        )
+        session = await repos(request)["sessions"].get(session_id, tenant_id=tenant_id)
         if session is None:
             raise HTTPException(404, "session not found")
         return JSONResponse(session)
 
     @app.post("/sessions/{session_id}/answers")
     async def post_answers(session_id: str, body: AnswersIn, request: Request) -> JSONResponse:
+        api_key, model_override, tenant_id = resolve_byok_context(
+            request, route_kind="app", require_key_if_strict=False
+        )
         r = repos(request)
-        session = await r["sessions"].get(session_id)
+        session = await r["sessions"].get(session_id, tenant_id=tenant_id)
         if session is None:
             raise HTTPException(404, "session not found")
         if session["status"] != "awaiting_user":
             raise HTTPException(409, f"cannot answer in state {session['status']}")
+        if api_key or model_override:
+            keys_map = getattr(request.app.state, "ephemeral_keys", {})
+            keys_map[session_id] = (api_key, model_override)
         answered = 0
         for item in body.answers:
             if await r["questions"].answer(session_id, item.id, item.answer):
@@ -253,7 +297,10 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
 
     @app.post("/sessions/{session_id}/cancel")
     async def cancel(session_id: str, request: Request) -> JSONResponse:
-        session = await repos(request)["sessions"].get(session_id)
+        _, _, tenant_id = resolve_byok_context(
+            request, route_kind="app", require_key_if_strict=False
+        )
+        session = await repos(request)["sessions"].get(session_id, tenant_id=tenant_id)
         if session is None:
             raise HTTPException(404, "session not found")
         try:
@@ -264,12 +311,18 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
 
     @app.post("/sessions/{session_id}/revisions")
     async def post_revision(session_id: str, body: RevisionIn, request: Request) -> JSONResponse:
+        api_key, model_override, tenant_id = resolve_byok_context(
+            request, route_kind="app", require_key_if_strict=False
+        )
         r = repos(request)
-        session = await r["sessions"].get(session_id)
+        session = await r["sessions"].get(session_id, tenant_id=tenant_id)
         if session is None:
             raise HTTPException(404, "session not found")
         if session["status"] != "ready":
             raise HTTPException(409, f"can only revise a ready session (now {session['status']})")
+        if api_key or model_override:
+            keys_map = getattr(request.app.state, "ephemeral_keys", {})
+            keys_map[session_id] = (api_key, model_override)
         try:
             from app.pipeline.orchestrator import _move
             from app.pipeline.states import State
@@ -290,8 +343,11 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
     ) -> JSONResponse:
         from app.diffing.diff import diff_packages
 
+        _, _, tenant_id = resolve_byok_context(
+            request, route_kind="app", require_key_if_strict=False
+        )
         r = repos(request)
-        latest = await r["sessions"].get(session_id)
+        latest = await r["sessions"].get(session_id, tenant_id=tenant_id)
         if latest is None:
             raise HTTPException(404, "session not found")
         to_v = to_version or latest["current_version"]
@@ -306,7 +362,10 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
 
     @app.get("/sessions/{session_id}/questions")
     async def get_questions(session_id: str, request: Request) -> JSONResponse:
-        session = await repos(request)["sessions"].get(session_id)
+        _, _, tenant_id = resolve_byok_context(
+            request, route_kind="app", require_key_if_strict=False
+        )
+        session = await repos(request)["sessions"].get(session_id, tenant_id=tenant_id)
         if session is None:
             raise HTTPException(404, "session not found")
         questions = await repos(request)["questions"].list_unanswered(session_id)
@@ -318,18 +377,58 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
         request: Request,
         last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
     ) -> StreamingResponse:
-        session = await repos(request)["sessions"].get(session_id)
+        api_key, model_override, tenant_id = resolve_byok_context(
+            request, route_kind="app", require_key_if_strict=False
+        )
+        session = await repos(request)["sessions"].get(session_id, tenant_id=tenant_id)
         if session is None:
             raise HTTPException(404, "session not found")
         last_seq = int(last_event_id) if last_event_id and last_event_id.isdigit() else 0
         events = repos(request)["events"]
-        return sse_response(request, session_id, events, last_seq)
+
+        serverless_runner = None
+        settings: Settings = request.app.state.settings
+        if settings.is_serverless_pipeline():
+            keys_map = getattr(request.app.state, "ephemeral_keys", {})
+            stored_key, stored_model = keys_map.get(session_id, (None, None))
+            eff_key = api_key or stored_key
+            eff_model = model_override or stored_model
+            jobs_repo = repos(request)["jobs"]
+            pctx = ctx(request, api_key=eff_key, model_override=eff_model)
+
+            async def _run_serverless() -> None:
+                job = await jobs_repo.claim_for_session(session_id)
+                if job is None:
+                    return
+                try:
+                    if job["kind"] == "revision":
+                        p = job.get("payload") or {}
+                        await run_revision_job(
+                            pctx, session_id, p.get("feedback", ""), p.get("type", "change_request")
+                        )
+                    else:
+                        await run_pipeline_job(pctx, session_id)
+                    await jobs_repo.complete(job["id"])
+                except Exception:
+                    await jobs_repo.fail_dead(job["id"])
+                    raise
+                finally:
+                    keys_map.pop(session_id, None)
+
+            serverless_runner = _run_serverless
+
+        return sse_response(
+            request, session_id, events, last_seq, serverless_runner=serverless_runner
+        )
 
     @app.get("/sessions/{session_id}/export")
     async def export_session(
         session_id: str, request: Request, format: str = "json", version: int | None = None
     ) -> Response:
-        session = await repos(request)["sessions"].get(session_id)
+        _, _, tenant_id = resolve_byok_context(
+            request, route_kind="app", require_key_if_strict=False
+        )
+        session = await repos(request)["sessions"].get(session_id, tenant_id=tenant_id)
         if session is None:
             raise HTTPException(404, "session not found")
         v = version or session["current_version"]
@@ -352,6 +451,9 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
     ui_dir = Path(__file__).resolve().parent / "ui"
     if ui_dir.is_dir():
         app.mount("/ui", StaticFiles(directory=str(ui_dir), html=True), name="ui")
+    # Mount Streamable HTTP /mcp AFTER all FastAPI routes so it never shadows
+    # /healthz, /ui, /v1/*, or /sessions
+    app.mount("/", build_mcp_app())
     return app
 
 

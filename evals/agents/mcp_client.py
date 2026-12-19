@@ -82,29 +82,53 @@ async def run_mcp_client() -> dict[str, Any]:
                 "response": parsed_spec or content_spec,
             })
 
-            # 4. Call get_context on ready session (ses_0d9ca49a6000)
-            target_session_id = "ses_0d9ca49a6000"
-            task_desc = "Implement habit streak calculation and reminder notifications"
-            call_ctx_args = {
-                "session_id": target_session_id,
-                "task": task_desc,
-                "role": "backend",
-            }
-            print(f"Calling get_context({call_ctx_args})...")
-            res_ctx = await session.call_tool("get_context", call_ctx_args)
-            content_ctx = [c.model_dump() for c in res_ctx.content]
-            parsed_ctx = None
-            if content_ctx and content_ctx[0].get("text"):
+            # 4. Call get_context on MCP_SESSION_ID or latest ready session
+            target_session_id = (os.environ.get("MCP_SESSION_ID") or "").strip()
+            if not target_session_id:
                 try:
-                    parsed_ctx = json.loads(content_ctx[0]["text"])
-                except Exception:
-                    parsed_ctx = content_ctx[0]["text"]
-            transcript["calls"].append({
-                "tool": "get_context",
-                "arguments": call_ctx_args,
-                "is_error": getattr(res_ctx, "is_error", False),
-                "response": parsed_ctx or content_ctx,
-            })
+                    import httpx
+
+                    api_base = env["API_BASE"]
+                    r_list = httpx.get(f"{api_base}/sessions", timeout=10)
+                    if r_list.status_code == 200:
+                        for s_item in r_list.json().get("sessions", []):
+                            if s_item.get("status") == "ready":
+                                target_session_id = s_item["id"]
+                                break
+                except Exception as exc:  # noqa: BLE001
+                    print(f"Note: could not auto-discover ready session ({exc}).")
+
+            if not target_session_id:
+                print("Note: no ready session found; skipping get_context call.")
+                transcript["calls"].append({
+                    "tool": "get_context",
+                    "arguments": None,
+                    "is_error": False,
+                    "skipped": True,
+                    "response": {"note": "skipped: no ready session available"},
+                })
+            else:
+                task_desc = "Implement habit streak calculation and reminder notifications"
+                call_ctx_args = {
+                    "session_id": target_session_id,
+                    "task": task_desc,
+                    "role": "backend",
+                }
+                print(f"Calling get_context({call_ctx_args})...")
+                res_ctx = await session.call_tool("get_context", call_ctx_args)
+                content_ctx = [c.model_dump() for c in res_ctx.content]
+                parsed_ctx = None
+                if content_ctx and content_ctx[0].get("text"):
+                    try:
+                        parsed_ctx = json.loads(content_ctx[0]["text"])
+                    except Exception:
+                        parsed_ctx = content_ctx[0]["text"]
+                transcript["calls"].append({
+                    "tool": "get_context",
+                    "arguments": call_ctx_args,
+                    "is_error": getattr(res_ctx, "is_error", False),
+                    "response": parsed_ctx or content_ctx,
+                })
 
             # 5. Call savings_report
             print("Calling savings_report()...")

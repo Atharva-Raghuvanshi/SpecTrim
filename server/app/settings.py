@@ -1,6 +1,9 @@
 """Env-driven settings (requirements.md §4)."""
 from __future__ import annotations
 
+import os
+from typing import Literal
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,6 +24,17 @@ class Settings(BaseSettings):
     rate_limit_per_min: int = 30
     log_level: str = "INFO"
     grafana_url: str = ""
+
+    # WP26: BYOK + tenant isolation + serverless + transport security
+    auth_mode: Literal["single", "byok"] = "single"
+    allow_server_key: bool = True
+    server_tenant_salt: str = "dev-salt"
+    serverless_pipeline: bool = False
+    allowed_hosts: str = ""
+    allowed_origins: str = ""
+
+    def is_serverless_pipeline(self) -> bool:
+        return bool(self.serverless_pipeline or os.environ.get("VERCEL", "") == "1")
 
 
 def get_settings() -> Settings:

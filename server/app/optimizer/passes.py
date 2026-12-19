@@ -179,13 +179,16 @@ def p7_output_controls(request: dict, policy: Policy, stage_cfg: dict | None = N
     return request2, _report("P7", before, before, changed)
 
 
-def cache_key(model: str, request: dict, cache_version: int) -> str:
-    """Key = model + normalized request + cache version + namespace.
+def cache_key(
+    model: str, request: dict, cache_version: int, tenant_id: str = "default"
+) -> str:
+    """Key = tenant_id + model + normalized request + cache version + namespace.
 
     Namespace (QO_CACHE_NS env) is bumped when the optimizer/prompt/spec
     version changes: all old entries become unreachable (FR-37)."""
     material = {
         "ns": os.environ.get("QO_CACHE_NS", "v1"),
+        "tenant_id": tenant_id,
         "model": model,
         "cache_version": cache_version,
         "messages": request.get("messages", []),

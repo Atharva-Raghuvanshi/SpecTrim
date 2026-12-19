@@ -7,9 +7,12 @@ from typing import Any, Iterator
 import litellm
 
 
-def raw_completion(payload: dict[str, Any]) -> dict[str, Any]:
+def raw_completion(payload: dict[str, Any], *, api_key: str | None = None) -> dict[str, Any]:
     """One non-streaming call; returns an OpenAI-shaped dict with provider usage."""
-    resp = litellm.completion(**payload, timeout=120)
+    kwargs: dict[str, Any] = {**payload, "timeout": 120}
+    if api_key:
+        kwargs["api_key"] = api_key
+    resp = litellm.completion(**kwargs)
     out = resp.model_dump() if hasattr(resp, "model_dump") else dict(resp)
     return out
 
@@ -40,9 +43,12 @@ def raw_usage_breakdown(resp: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def raw_stream(payload: dict[str, Any]) -> Iterator[str]:
+def raw_stream(payload: dict[str, Any], *, api_key: str | None = None) -> Iterator[str]:
     """SSE passthrough of a streaming call."""
-    stream = litellm.completion(**payload, stream=True, timeout=120)
+    kwargs: dict[str, Any] = {**payload, "stream": True, "timeout": 120}
+    if api_key:
+        kwargs["api_key"] = api_key
+    stream = litellm.completion(**kwargs)
     for chunk in stream:
         data = chunk.model_dump() if hasattr(chunk, "model_dump") else chunk
         yield f"data: {json.dumps(data)}\n\n"

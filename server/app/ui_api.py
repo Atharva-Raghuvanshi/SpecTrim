@@ -8,22 +8,17 @@ from __future__ import annotations
 import datetime
 import json
 import os
-import re
 from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app.gateway.base import GatewayError, GatewayRateLimited
+from app.gateway.base import GatewayError, GatewayRateLimited, call_gateway
 from app.optimizer.cache import SavingsLedger
-from app.security import require_bearer
+from app.security import redact_secrets, require_bearer, resolve_byok_context
 
 EVALS_RESULTS = Path(__file__).resolve().parents[2] / "evals" / "results"
-_SECRET_RE = re.compile(
-    r"(Bearer\s+|api[-_]?key\s*[:=]\s*|AIza[0-9A-Za-z\-_]+|sk-[0-9A-Za-z\-_]+|gsk_[0-9A-Za-z\-_]+)[^\s\"']*",
-    re.I,
-)
 
 
 class AskIn(BaseModel):
@@ -42,7 +37,7 @@ def _validate_range(rng: str | None) -> str:
 
 
 def _redact(text: str) -> str:
-    return _SECRET_RE.sub("[REDACTED]", text)
+    return redact_secrets(text)
 
 
 def _safe_grafana_url(request: Request) -> str | None:
@@ -80,6 +75,7 @@ def _compact_facts(summary: dict, passes: list[dict], demo: bool) -> dict:
         "tokens_saved_pct_est": float(summary.get("tokens_saved_pct_est", 0.0)),
         "cache_hit_tokens_saved_est": int(summary.get("cache_hit_tokens_saved_est", 0)),
         "pass_tokens_saved_est": int(summary.get("pass_tokens_saved_est", 0)),
+        "residual_tokens_delta_est": int(summary.get("residual_tokens_delta_est", 0)),
         "completion_tokens": int(summary.get("completion_tokens", 0)),
         "reasoning_tokens": int(summary.get("reasoning_tokens", 0)),
         "excluded_count": int(summary.get("excluded_count", 0)),
@@ -110,6 +106,7 @@ def _deterministic_answer(question: str, facts: dict) -> str:
     p95 = facts["latency_p95_ms"]
     cache_saved = facts["cache_hit_tokens_saved_est"]
     pass_saved = facts["pass_tokens_saved_est"]
+    residual = facts.get("residual_tokens_delta_est", 0)
     delta_phrase = (
         f"saved an estimated {saved:,} prompt tokens ({pct}%)"
         if saved >= 0
@@ -119,7 +116,7 @@ def _deterministic_answer(question: str, facts: dict) -> str:
         return (
             f"Cache hit rate is {rate}% ({hits} of {reqs} requests) over the last {rng}. "
             f"P9 cache hits accounted for {cache_saved:,} estimated prompt tokens vs "
-            f"{pass_saved:,} from compaction passes."
+            f"{pass_saved:,} from compaction passes (tokenizer/residual delta: {residual:,})."
         )
     if "passthrough" in q:
         pt_note = (
@@ -209,7 +206,8 @@ def _deterministic_insight(facts: dict, date_iso: str, demo: bool) -> dict:
     )
     highlights = [
         f"P9 cache: {facts['cache_hits']} hits ({facts['cache_hit_rate']}%) · "
-        f"Passes: {facts['pass_tokens_saved_est']:,} est saved",
+        f"Passes: {facts['pass_tokens_saved_est']:,} est · "
+        f"Residual: {facts.get('residual_tokens_delta_est', 0):,} est",
         f"Added latency p95: {facts['latency_p95_ms']} ms · "
         f"Validity-guard: {facts['invalid_after_pass_events']} / {facts['invalid_original_events']}",
     ]
@@ -247,8 +245,9 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
     async def summary(request: Request, range: str = "24h") -> dict:
         rng = _validate_range(range)
         demo = _demo_enabled()
+        _, _, tenant_id = resolve_byok_context(request, route_kind="app", require_key_if_strict=False)
         ledger = SavingsLedger(request.app.state.pool)
-        out = await ledger.summary(rng, demo=demo)
+        out = await ledger.summary(rng, demo=demo, tenant_id=tenant_id)
         out["demo"] = demo
         return out
 
@@ -256,25 +255,30 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
     async def series(request: Request, range: str = "24h") -> dict:
         rng = _validate_range(range)
         demo = _demo_enabled()
+        _, _, tenant_id = resolve_byok_context(request, route_kind="app", require_key_if_strict=False)
         ledger = SavingsLedger(request.app.state.pool)
         return {"range": rng, "demo": demo,
-                "points": await ledger.series(rng, demo=demo)}
+                "points": await ledger.series(rng, demo=demo, tenant_id=tenant_id)}
 
     @router.get("/passes")
     async def passes(request: Request, range: str = "24h") -> dict:
         rng = _validate_range(range)
         demo = _demo_enabled()
+        _, _, tenant_id = resolve_byok_context(request, route_kind="app", require_key_if_strict=False)
         ledger = SavingsLedger(request.app.state.pool)
         return {"range": rng, "demo": demo,
-                "passes": await ledger.passes(rng, demo=demo)}
+                "passes": await ledger.passes(rng, demo=demo, tenant_id=tenant_id)}
 
     @router.get("/requests")
     async def requests(request: Request, range: str = "24h",
                        limit: int = 50, offset: int = 0) -> dict:
         rng = _validate_range(range)
         demo = _demo_enabled()
+        _, _, tenant_id = resolve_byok_context(request, route_kind="app", require_key_if_strict=False)
         ledger = SavingsLedger(request.app.state.pool)
-        out = await ledger.recent(demo=demo, limit=min(limit, 200), offset=max(0, offset))
+        out = await ledger.recent(
+            demo=demo, limit=min(limit, 200), offset=max(0, offset), tenant_id=tenant_id
+        )
         out["range"] = rng
         out["demo"] = demo
         return out
@@ -304,12 +308,13 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
 
     @router.get("/sessions")
     async def sessions(request: Request, limit: int = 50) -> dict:
+        _, _, tenant_id = resolve_byok_context(request, route_kind="app", require_key_if_strict=False)
         pool = request.app.state.pool
         async with pool.connection() as conn, conn.cursor() as cur:
             await cur.execute(
                 "SELECT id, status, current_version, idea, created_at FROM sessions "
-                "ORDER BY created_at DESC LIMIT %s",
-                (min(limit, 200),),
+                "WHERE tenant_id = %s ORDER BY created_at DESC LIMIT %s",
+                (tenant_id, min(limit, 200)),
             )
             rows = await cur.fetchall()
 
@@ -328,14 +333,7 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
                     if ev and isinstance(ev[0], dict):
                         p = ev[0]
                         raw_reason = p.get("reason") or p.get("message") or p.get("error") or "pipeline error"
-                        import re
-                        clean = re.sub(
-                            r"(Bearer\s+|api[-_]?key\s*[:=]\s*)[^\s]+",
-                            r"\1[REDACTED]",
-                            str(raw_reason),
-                            flags=re.I,
-                        )
-                        failure_reason = clean[:120]
+                        failure_reason = redact_secrets(str(raw_reason))[:120]
                     else:
                         failure_reason = "pipeline error"
 
@@ -351,10 +349,12 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
 
     @router.get("/sessions/{session_id}")
     async def session_detail(request: Request, session_id: str, version: int | None = None) -> dict:
+        _, _, tenant_id = resolve_byok_context(request, route_kind="app", require_key_if_strict=False)
         pool = request.app.state.pool
         async with pool.connection() as conn, conn.cursor() as cur:
             await cur.execute(
-                "SELECT status, current_version FROM sessions WHERE id = %s", (session_id,)
+                "SELECT status, current_version FROM sessions WHERE id = %s AND tenant_id = %s",
+                (session_id, tenant_id),
             )
             row = await cur.fetchone()
             if row is None:
@@ -381,12 +381,14 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
 
     @router.get("/sessions/{session_id}/openapi.yaml")
     async def session_openapi(request: Request, session_id: str, version: int | None = None):
+        _, _, tenant_id = resolve_byok_context(request, route_kind="app", require_key_if_strict=False)
         pool = request.app.state.pool
         import yaml
 
         async with pool.connection() as conn, conn.cursor() as cur:
             await cur.execute(
-                "SELECT status, current_version FROM sessions WHERE id = %s", (session_id,)
+                "SELECT status, current_version FROM sessions WHERE id = %s AND tenant_id = %s",
+                (session_id, tenant_id),
             )
             row = await cur.fetchone()
             if row is None:
@@ -419,10 +421,13 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
     @router.get("/config")
     async def ui_config(request: Request) -> dict:
         """Public non-secret UI flags (never exposes API keys or bearer tokens)."""
+        settings = getattr(request.app.state, "settings", None)
         return {
             "grafana_url": _safe_grafana_url(request),
             "demo": _demo_enabled(),
             "llm_configured": _llm_key_configured(request),
+            "auth_mode": getattr(settings, "auth_mode", "single"),
+            "allow_server_key": getattr(settings, "allow_server_key", True),
         }
 
     @router.post("/ask")
@@ -435,13 +440,16 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
         _check_ui_rate_limit(request)
         rng = _validate_range(body.range)
         demo = _demo_enabled()
+        api_key, model_override, tenant_id = resolve_byok_context(
+            request, route_kind="app", require_key_if_strict=not demo
+        )
         ledger = SavingsLedger(request.app.state.pool)
-        summary_data = await ledger.summary(rng, demo=demo)
-        passes_data = await ledger.passes(rng, demo=demo)
+        summary_data = await ledger.summary(rng, demo=demo, tenant_id=tenant_id)
+        passes_data = await ledger.passes(rng, demo=demo, tenant_id=tenant_id)
         facts = _compact_facts(summary_data, passes_data, demo=demo)
 
         gateway = getattr(request.app.state, "gateway", None)
-        if gateway is not None and _llm_key_configured(request) and not demo:
+        if gateway is not None and (_llm_key_configured(request) or api_key) and not demo:
             messages = [
                 {
                     "role": "system",
@@ -457,7 +465,13 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
                 },
             ]
             try:
-                res = gateway.complete("classifier", messages)
+                res = call_gateway(
+                    gateway,
+                    "classifier",
+                    messages,
+                    api_key=api_key,
+                    model_override=model_override,
+                )
                 answer = _redact((res.text or "").strip())
                 if answer:
                     return {
@@ -506,18 +520,21 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
         _check_ui_rate_limit(request)
         rng = _validate_range(range)
         demo = _demo_enabled()
+        api_key, model_override, tenant_id = resolve_byok_context(
+            request, route_kind="app", require_key_if_strict=not demo
+        )
         today = datetime.date.today().isoformat()
         cache: dict = getattr(request.app.state, "insights_cache", {})
         if not isinstance(cache, dict):
             cache = {}
             request.app.state.insights_cache = cache
-        cache_key = (today, rng, demo)
+        cache_key = (tenant_id, today, rng, demo)
         if cache_key in cache:
             return {**cache[cache_key], "cached": True}
 
         ledger = SavingsLedger(request.app.state.pool)
-        summary_data = await ledger.summary(rng, demo=demo)
-        passes_data = await ledger.passes(rng, demo=demo)
+        summary_data = await ledger.summary(rng, demo=demo, tenant_id=tenant_id)
+        passes_data = await ledger.passes(rng, demo=demo, tenant_id=tenant_id)
         facts = _compact_facts(summary_data, passes_data, demo=demo)
 
         if demo:
@@ -526,7 +543,7 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
             return payload
 
         gateway = getattr(request.app.state, "gateway", None)
-        if gateway is not None and _llm_key_configured(request) and facts["requests"] > 0:
+        if gateway is not None and (_llm_key_configured(request) or api_key) and facts["requests"] > 0:
             messages = [
                 {
                     "role": "system",
@@ -539,7 +556,13 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
                 {"role": "user", "content": json.dumps(facts)},
             ]
             try:
-                res = gateway.complete("classifier", messages)
+                res = call_gateway(
+                    gateway,
+                    "classifier",
+                    messages,
+                    api_key=api_key,
+                    model_override=model_override,
+                )
                 parsed = json.loads((res.text or "").strip())
                 if isinstance(parsed, dict) and parsed.get("insight"):
                     payload = {

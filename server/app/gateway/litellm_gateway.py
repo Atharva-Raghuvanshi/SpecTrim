@@ -79,14 +79,21 @@ class LiteLLMGateway:
                 now = self._clock()
         self._last_call_at = now
 
-    def complete(self, stage: str, messages: list[dict[str, str]]) -> CompletionResult:
+    def complete(
+        self,
+        stage: str,
+        messages: list[dict[str, str]],
+        *,
+        api_key: str | None = None,
+        model_override: str | None = None,
+    ) -> CompletionResult:
         cfg = self._config.for_stage(stage)
         try:
-            return self._call(stage, messages, cfg)
+            return self._call(stage, messages, cfg, model_override=model_override, api_key=api_key)
         except GatewayError:
-            if not cfg.fallback_model:
+            if model_override or not cfg.fallback_model:
                 raise
-            return self._call(stage, messages, cfg, model_override=cfg.fallback_model)
+            return self._call(stage, messages, cfg, model_override=cfg.fallback_model, api_key=api_key)
 
     def _call(
         self,
@@ -94,6 +101,7 @@ class LiteLLMGateway:
         messages: list[dict[str, str]],
         cfg: StageModelCfg,
         model_override: str | None = None,
+        api_key: str | None = None,
     ) -> CompletionResult:
         model = model_override or cfg.model
         last_rate_limit: Exception | None = None
@@ -106,6 +114,8 @@ class LiteLLMGateway:
                 "max_tokens": cfg.max_tokens,
                 "timeout": 120,  # a hung provider call must not stall the run
             }
+            if api_key:
+                kwargs["api_key"] = api_key
             if cfg.temperature is not None and not is_gemini_3(model):
                 kwargs["temperature"] = cfg.temperature
             if cfg.reasoning_effort is not None and not (
@@ -122,7 +132,9 @@ class LiteLLMGateway:
                     delay = self._base_delay * (2**attempt) + random.uniform(0, self._base_delay)
                     self._sleep(delay)
                     continue
-                raise GatewayError(f"{type(exc).__name__}: {exc}") from exc
+                from app.security import redact_secrets
+
+                raise GatewayError(f"{type(exc).__name__}: {redact_secrets(str(exc))}") from exc
             latency_ms = int((time.perf_counter() - start) * 1000)
             try:
                 cost: float | None = float(litellm.completion_cost(completion_response=resp))

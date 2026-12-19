@@ -400,7 +400,7 @@ h3 { font-size: 13px; font-weight: 700; margin: var(--sp-2) 0 var(--sp-1); color
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: -6px;
+  margin-top: 2px;
 }
 .chip-btn {
   padding: 4px 10px;
@@ -476,7 +476,8 @@ h3 { font-size: 13px; font-weight: 700; margin: var(--sp-2) 0 var(--sp-1); color
 .hero-card {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
+  gap: 8px;
 }
 
 /* Token Optimization Funnel */
@@ -531,6 +532,37 @@ h3 { font-size: 13px; font-weight: 700; margin: var(--sp-2) 0 var(--sp-1); color
 }
 .split-pill.cache { background: var(--accent2-soft); border-color: rgba(16, 185, 129, 0.35); color: var(--accent2); }
 .split-pill.passes { background: var(--accent-soft); border-color: rgba(79, 70, 229, 0.3); color: var(--accent); }
+.split-pill.residual { background: var(--bg2); border-color: var(--line-strong); color: var(--muted); }
+
+/* BYOK Key Popover */
+.byok-wrap { position: relative; }
+.byok-btn-active { border-color: var(--accent2) !important; color: var(--accent2) !important; }
+.byok-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  width: 290px;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  padding: 12px 14px;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.byok-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--text-strong);
+}
+.byok-lbl { font-size: 11px; font-weight: 600; color: var(--muted); }
+.byok-popover input, .byok-popover select { width: 100%; font-size: 12px; }
+.byok-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 
 /* Secondary Hero: Tokens / Cost Saved */
 .saved-body { display: flex; flex-direction: column; gap: 8px; }

@@ -53,3 +53,6 @@ select = ["E", "F", "I", "W"]
 [tool.mypy]
 python_version = "3.12"
 ignore_missing_imports = true
+
+[tool.vercel]
+entrypoint = "server.app.main:app"

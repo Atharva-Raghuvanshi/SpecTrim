@@ -17,8 +17,14 @@ function escapeHtml(s) {
 }
 function num(n) { return Number(n || 0).toLocaleString(); }
 function headers() {
+  const h = {};
   const t = sessionStorage.getItem("qo_token");
-  return t ? { Authorization: "Bearer " + t } : {};
+  if (t) h.Authorization = "Bearer " + t;
+  const byokKey = sessionStorage.getItem("qo_byok_key");
+  if (byokKey) h["x-provider-api-key"] = byokKey;
+  const byokModel = sessionStorage.getItem("qo_byok_model");
+  if (byokModel) h["x-model"] = byokModel;
+  return h;
 }
 async function api(path) {
   const r = await fetch(path, { headers: headers() });
@@ -173,7 +179,7 @@ function renderSeriesPlot(container, series, labels, opts = {}) {
     container.replaceChildren(domEl("div", { class: "muted", style: "padding:48px 0;text-align:center" }, "No data in range."));
     return;
   }
-  const rawMax = Math.max(...series.flatMap((s) => s.values), 0);
+  const rawMax = Math.max(...series.flatMap((s) => s.values.map((v) => Math.max(0, Number(v || 0)))), 0);
   const max = rawMax > 0 ? Math.ceil(rawMax * 1.12) : 1;
   const mid = max / 2;
 
@@ -193,22 +199,32 @@ function renderSeriesPlot(container, series, labels, opts = {}) {
   };
   const hideTip = () => tip.classList.add("hidden");
 
-  if (n <= 2) {
+  const nonZeroIndices = [];
+  for (let i = 0; i < n; i++) {
+    if (series.some((s) => Math.max(0, Number(s.values[i] || 0)) > 0)) {
+      nonZeroIndices.push(i);
+    }
+  }
+
+  let axisLabels = labels;
+  if (nonZeroIndices.length <= 2) {
     // Sparse buckets: crisp side-by-side HTML vertical bars instead of a single diagonal triangle
+    const barIndices = nonZeroIndices.length ? nonZeroIndices : [...Array(Math.min(n, 2)).keys()];
+    axisLabels = barIndices.map((idx) => labels[idx]);
     const barWrap = domEl("div", { class: "sparse-bars" });
-    for (let i = 0; i < n; i++) {
+    barIndices.forEach((idx, pos) => {
       const grp = domEl("div", { class: "sparse-group" });
-      const bLbl = shortBucketLabel(labels[i], range);
+      const bLbl = shortBucketLabel(labels[idx], range);
       series.forEach((s) => {
-        const val = Number(s.values[i] || 0);
-        const hPct = Math.max(val > 0 ? 4 : 0, (val / max) * 86);
+        const val = Math.max(0, Number(s.values[idx] || 0));
+        const hPct = Math.max(val > 0 ? 4 : 0, Math.min(92, (val / max) * 86));
         const bar = domEl("div", {
           class: "sparse-bar",
           style: `height:${hPct}%;background:${s.color}`,
           tabindex: "0",
           "aria-label": `${bLbl} ${s.label}: ${num(val)}${unit}`,
         }, domEl("span", { class: "sparse-bar-val" }, fmtCompact(val) + unit));
-        const leftPct = ((i + 0.5) / n) * 100;
+        const leftPct = ((pos + 0.5) / barIndices.length) * 100;
         const msg = `${bLbl} · ${s.label}: ${num(val)}${unit}`;
         bar.addEventListener("mouseenter", () => showTip(msg, leftPct, 100 - hPct));
         bar.addEventListener("mouseleave", hideTip);
@@ -217,15 +233,16 @@ function renderSeriesPlot(container, series, labels, opts = {}) {
         grp.appendChild(bar);
       });
       barWrap.appendChild(grp);
-    }
+    });
     canvas.appendChild(barWrap);
   } else {
-    // Dense buckets: non-scaling SVG strokes + HTML hover dots & tooltips (no giant SVG text)
+    // Dense buckets: non-scaling SVG strokes + HTML hover dots & tooltips (clamped cleanly at Y=0)
     const svg = svgEl("svg", { viewBox: "0 0 100 100", preserveAspectRatio: "none", role: "img" });
     series.forEach((s) => {
       const coords = s.values.map((v, i) => {
+        const val = Math.max(0, Number(v || 0));
         const x = (i / Math.max(n - 1, 1)) * 100;
-        const y = 100 - (Number(v || 0) / max) * 100;
+        const y = Math.min(99, Math.max(1, 100 - (val / max) * 100));
         return [x, y];
       });
       if (s.area) {
@@ -248,8 +265,8 @@ function renderSeriesPlot(container, series, labels, opts = {}) {
       const xPct = (i / Math.max(n - 1, 1)) * 100;
       const bLbl = shortBucketLabel(labels[i], range);
       series.forEach((s) => {
-        const val = Number(s.values[i] || 0);
-        const yPct = 100 - (val / max) * 100;
+        const val = Math.max(0, Number(s.values[i] || 0));
+        const yPct = Math.min(99, Math.max(1, 100 - (val / max) * 100));
         const dot = domEl("button", {
           type: "button",
           class: "plot-dot",
@@ -267,9 +284,10 @@ function renderSeriesPlot(container, series, labels, opts = {}) {
   }
   canvas.appendChild(tip);
 
-  const tickIndices = n <= 3 ? [...Array(n).keys()] : [0, Math.floor((n - 1) / 2), n - 1];
+  const axisCount = axisLabels.length;
+  const tickIndices = axisCount <= 3 ? [...Array(axisCount).keys()] : [0, Math.floor((axisCount - 1) / 2), axisCount - 1];
   const xAxis = domEl("div", { class: "plot-xaxis" },
-    ...tickIndices.map((idx) => domEl("span", {}, shortBucketLabel(labels[idx], range))),
+    ...tickIndices.map((idx) => domEl("span", {}, shortBucketLabel(axisLabels[idx], range))),
   );
   container.replaceChildren(domEl("div", { class: "plot-shell" }, yAxis, domEl("div", { class: "plot-area" }, canvas, xAxis)));
 }
@@ -347,6 +365,9 @@ function renderFunnel(s) {
   const cacheHits = Number(s.cache_hits || 0);
   const cacheBase = Number(s.cache_hit_baseline_est || 0);
   const cacheSaved = Number(s.cache_hit_tokens_saved_est || 0);
+  const residual = s.residual_tokens_delta_est != null
+    ? Number(s.residual_tokens_delta_est)
+    : Number(s.tokens_saved_est || 0) - cacheSaved - passSaved;
   const afterPasses = Math.max(0, base - passSaved);
   const scaleMax = Math.max(base, actual, afterPasses, cacheBase, 1);
 
@@ -364,6 +385,8 @@ function renderFunnel(s) {
       `P9 cache: ${num(cacheHits)} hit${cacheHits === 1 ? "" : "s"} (${num(cacheSaved)} est saved)`),
     domEl("span", { class: "split-pill passes", title: "Estimated prompt token reductions from active compaction passes." },
       `Passes: ${num(passSaved)} est saved`),
+    domEl("span", { class: "split-pill residual", title: "Difference between chars/4 JSON baseline estimate and provider tokenizer count (P9 + Passes + Residual = Total saved)." },
+      `Tokenizer/residual: ${num(residual)} est`),
   );
   el.replaceChildren(
     mkRow("Baseline est.", base, "base", "baseline is an estimate from chars/4 of the original prompt"),
@@ -411,7 +434,7 @@ function renderInsightsCard(ins) {
   const sourceLabel = {
     demo_canned: "demo · canned",
     llm: ins.cached ? "LLM · cached" : "LLM",
-    deterministic_fallback: ins.cached ? "live · cached" : "live summary",
+    deterministic_fallback: ins.cached ? "deterministic · cached" : "deterministic",
   }[ins.source] || "summary";
   badge.textContent = sourceLabel;
 
@@ -1788,6 +1811,87 @@ $("token-save").addEventListener("click", () => {
   $("token-input").value = "";
   refreshOverview();
 });
+function syncByokBadge() {
+  const hasKey = Boolean(sessionStorage.getItem("qo_byok_key"));
+  const model = sessionStorage.getItem("qo_byok_model") || "";
+  const btn = $("byok-btn");
+  const st = $("byok-status");
+  if (btn) {
+    btn.classList.toggle("byok-btn-active", hasKey);
+    btn.textContent = hasKey ? "BYOK active" : "BYOK key";
+  }
+  if (st) {
+    st.textContent = hasKey
+      ? `Key active in sessionStorage${model ? ` (${model})` : ""}.`
+      : "No BYOK key active.";
+  }
+}
+const byokBtn = $("byok-btn");
+const byokPop = $("byok-popover");
+if (byokBtn && byokPop) {
+  byokBtn.addEventListener("click", () => {
+    const open = byokPop.classList.toggle("hidden") === false;
+    byokBtn.setAttribute("aria-expanded", String(open));
+    const sel = $("byok-model");
+    if (sel) sel.value = sessionStorage.getItem("qo_byok_model") || "";
+  });
+}
+const byokSave = $("byok-save");
+if (byokSave) {
+  byokSave.addEventListener("click", () => {
+    const k = ($("byok-key-input") ? $("byok-key-input").value : "").trim();
+    const m = ($("byok-model") ? $("byok-model").value : "").trim();
+    if (k) sessionStorage.setItem("qo_byok_key", k);
+    if (m) sessionStorage.setItem("qo_byok_model", m);
+    else sessionStorage.removeItem("qo_byok_model");
+    if ($("byok-key-input")) $("byok-key-input").value = "";
+    syncByokBadge();
+    if (byokPop) byokPop.classList.add("hidden");
+    refreshOverview();
+  });
+}
+const byokTest = $("byok-test");
+if (byokTest) {
+  byokTest.addEventListener("click", async () => {
+    const k = ($("byok-key-input") ? $("byok-key-input").value : "").trim()
+      || sessionStorage.getItem("qo_byok_key") || "";
+    const m = ($("byok-model") ? $("byok-model").value : "").trim()
+      || sessionStorage.getItem("qo_byok_model") || "";
+    const st = $("byok-status");
+    if (!k) { if (st) st.textContent = "Enter an API key first."; return; }
+    if (st) st.textContent = "Testing key…";
+    try {
+      const hdrs = { "Content-Type": "application/json", "x-provider-api-key": k };
+      if (m) hdrs["x-model"] = m;
+      const resp = await fetch("/v1/keys/verify", {
+        method: "POST", headers: hdrs, body: JSON.stringify(m ? { model: m } : {}),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok && data.ok) {
+        sessionStorage.setItem("qo_byok_key", k);
+        if (m) sessionStorage.setItem("qo_byok_model", m);
+        if ($("byok-key-input")) $("byok-key-input").value = "";
+        syncByokBadge();
+        if (st) st.textContent = `Verified (${data.model || "ok"}, tenant ${data.tenant_id || ""}).`;
+      } else {
+        if (st) st.textContent = `Verify failed (${resp.status}): ${data.error || data.hint || "invalid key"}`;
+      }
+    } catch (e) {
+      if (st) st.textContent = "Verify error: " + (e.message || "network error");
+    }
+  });
+}
+const byokClear = $("byok-clear");
+if (byokClear) {
+  byokClear.addEventListener("click", () => {
+    sessionStorage.removeItem("qo_byok_key");
+    sessionStorage.removeItem("qo_byok_model");
+    if ($("byok-key-input")) $("byok-key-input").value = "";
+    syncByokBadge();
+    refreshOverview();
+  });
+}
+syncByokBadge();
 document.querySelectorAll("[data-copy]").forEach((b) =>
   b.addEventListener("click", () => copyText(b.dataset.copy)));
 const savedTheme = sessionStorage.getItem("qo_theme");

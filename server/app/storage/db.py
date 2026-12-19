@@ -8,9 +8,17 @@ interface the repos expect.
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 
 import psycopg
+
+
+def connect_kwargs(dsn: str) -> dict[str, Any]:
+    """Connection kwargs tuned for Neon cold starts and PgBouncer/pooler DSNs."""
+    kwargs: dict[str, Any] = {"connect_timeout": 10}
+    if "-pooler" in dsn:
+        kwargs["prepare_threshold"] = None
+    return kwargs
 
 
 class Database:
@@ -19,7 +27,7 @@ class Database:
 
     @asynccontextmanager
     async def connection(self) -> AsyncIterator[psycopg.AsyncConnection]:
-        conn = await psycopg.AsyncConnection.connect(self.dsn)
+        conn = await psycopg.AsyncConnection.connect(self.dsn, **connect_kwargs(self.dsn))
         try:
             yield conn
             await conn.commit()  # commit-on-success; rollback on any error
