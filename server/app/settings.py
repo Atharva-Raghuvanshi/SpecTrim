@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://app:app@postgres:5432/qo"
     api_bearer_token: str = "change-me"
     groq_api_key: str = ""
+    gemini_api_key: str = ""
     models_config: str = "config/models.yaml"
     active_config: str = "single_model"
     spend_cap_usd_per_day: float = 10.0

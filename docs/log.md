@@ -829,3 +829,35 @@ $ grep -c "backfilled" docs/log.md
 $ test -f docs/ROADMAP.md && echo roadmap-present
 roadmap-present
 ```
+
+## WP21 — Gemini provider integration (2026-12-19)
+
+**Date:** 2026-12-19
+**Status:** DONE. 97 passed / 80 skipped (DB tests skip with Postgres down — unchanged behavior), ruff+mypy clean.
+
+### What was done
+- `server/app/settings.py`: added `gemini_api_key: str = ""` (parity with groq_api_key; LiteLLM resolves provider keys from env directly, so no gateway code change was needed — `LiteLLMGateway` stays untouched, preserving the FR-23 isolation rule).
+- `.env.example`: added `GEMINI_API_KEY=` and a comment documenting `ACTIVE_CONFIG=gemini`.
+- `docker-compose.yml`: api + worker now pass `GEMINI_API_KEY` and `ACTIVE_CONFIG` through from the host env.
+- `config/models.yaml`: new `gemini` profile — `gemini/gemini-2.5-flash` for cheap stages (classifier, question_gate), `gemini/gemini-2.5-pro` for builder stages (analyzer, spec_writer, decomposer, contract, revision), profile default fallback `gemini/gemini-2.5-flash`. `active:` stays `single_model`; switching is via `ACTIVE_CONFIG=gemini` (env wins).
+- `server/app/optimizer/routing.py`: P8 cascade `CHEAP`/`STRONG` now env-overridable (`QO_ROUTER_CHEAP_MODEL` / `QO_ROUTER_STRONG_MODEL`), Groq defaults unchanged (tests import the constants, so they stay green).
+- `server/app/optimizer/router.py`: proxy `DEFAULT_MODEL` env-overridable (`QO_PROXY_DEFAULT_MODEL`), Groq default unchanged.
+- `server/app/gateway/smoke.py`: `make smoke-real` now proceeds with either `GEMINI_API_KEY` or `GROQ_API_KEY` set.
+- Test: `test_real_models_yaml_gemini_profile` in `server/tests/test_gateway_config.py` pins the gemini profile stage models.
+
+### Decisions / Assumptions
+- No explicit key passing into `litellm.completion` — LiteLLM reads `GEMINI_API_KEY`/`GROQ_API_KEY` from env; `settings.gemini_api_key` exists for parity/validation use later.
+- `config.GatewayConfig.for_stage` does not merge the profile-default `fallback_model` into stage entries (same for the existing Groq profiles) — test asserts the actual semantics; changing merge behavior is out of scope here.
+- Default config stays `single_model` (Groq) so nothing changes for existing eval baselines; Gemini is opted into per deployment via `ACTIVE_CONFIG=gemini`.
+
+### Open issues
+- Evals/quota tracker still assume Groq free-tier limits (WP25 adapts quota handling for the Gemini profile).
+- Manual live smoke on Gemini pending `GEMINI_API_KEY` in `.env` (WP25 runs it; never in CI).
+
+### Verify
+```
+$ make test          # 97 passed, 80 skipped (DB tests skip: Postgres down)
+$ make lint          # ruff: All checks passed! / mypy: no issues in 55 source files
+$ ACTIVE_CONFIG=gemini .venv/Scripts/python -c "from app.gateway.config import load_models_config; c=load_models_config(); print(c.for_stage('spec_writer').model, '|', c.for_stage('classifier').model)"
+gemini/gemini-2.5-pro | gemini/gemini-2.5-flash
+```

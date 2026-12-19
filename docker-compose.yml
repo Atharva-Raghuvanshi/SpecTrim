@@ -25,6 +25,8 @@ services:
       SPEND_CAP_USD_PER_DAY: ${SPEND_CAP_USD_PER_DAY:-10}
       RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-30}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ACTIVE_CONFIG: ${ACTIVE_CONFIG:-single_model}
     ports:
       - "${QO_API_PORT:-8001}:8000"
     depends_on:
@@ -50,6 +52,8 @@ services:
       DATABASE_URL: ${DATABASE_URL:-postgresql://app:app@postgres:5432/qo}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ACTIVE_CONFIG: ${ACTIVE_CONFIG:-single_model}
     depends_on:
       postgres:
         condition: service_healthy

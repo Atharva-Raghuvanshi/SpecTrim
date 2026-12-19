@@ -24,6 +24,16 @@ def test_real_models_yaml_loads_with_all_stages_pinned() -> None:
         assert stage_cfg.model.startswith("groq/")
 
 
+def test_real_models_yaml_gemini_profile() -> None:
+    cfg = load_models_config(REAL_CONFIG, active="gemini")
+    assert EXPECTED_STAGES <= set(cfg.stages)
+    for stage_cfg in cfg.stages.values():
+        assert stage_cfg.model.startswith("gemini/")
+    assert cfg.for_stage("classifier").model == "gemini/gemini-2.5-flash"
+    assert cfg.for_stage("spec_writer").model == "gemini/gemini-2.5-pro"
+    assert cfg.default.fallback_model == "gemini/gemini-2.5-flash"
+
+
 def test_for_stage_known_and_unknown() -> None:
     cfg = GatewayConfig(
         default=StageModelCfg(model="groq/default"),

@@ -20,11 +20,11 @@ docs/AGENT_RULES.md, docs/log.md (last ~30 lines), and this file.
 
 ## Work packages
 
-- [ ] **WP20 — Progress log repair + roadmap baseline.** Restore WP18/WP19 sections in docs/log.md
+- [x] **WP20 — Progress log repair + roadmap baseline.** Restore WP18/WP19 sections in docs/log.md
   (accidental truncation), re-apply the SUPERSEDED pass-rate DoD correction, backfill missing
   entries for WP19.5 / WP19.6 / WP19 final fixes / 0096def, create this roadmap file, refresh
   docs/STATUS.md.
-- [ ] **WP21 — Gemini provider integration.** `gemini_api_key` in settings.py; `GEMINI_API_KEY` in
+- [x] **WP21 — Gemini provider integration.** `gemini_api_key` in settings.py; `GEMINI_API_KEY` in
   .env.example + docker-compose (api/worker/mcp); `gemini` profile in config/models.yaml
   (gemini-2.5-flash cheap stages, gemini-2.5-pro builder stages) switchable via ACTIVE_CONFIG;
   proxy CHEAP/STRONG routing env-overridable with Gemini defaults; FakeGateway suite + isolation

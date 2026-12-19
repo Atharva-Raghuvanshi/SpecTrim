@@ -8,6 +8,7 @@ request unchanged and counts as a passthrough — never an error to the client.
 from __future__ import annotations
 
 import json
+import os
 import time
 
 from fastapi import Request
@@ -31,7 +32,9 @@ from app.optimizer.passes import _est_tokens
 from app.optimizer.policy import PROTECTED_HEADER, resolve_policy
 from app.security import require_bearer
 
-DEFAULT_MODEL = "groq/openai/gpt-oss-20b"
+# Used when a proxied request specifies no model. Env-overridable so a Gemini
+# deployment can default the proxy to its own cheap model.
+DEFAULT_MODEL = os.environ.get("QO_PROXY_DEFAULT_MODEL", "groq/openai/gpt-oss-20b")
 
 
 def _record_savings(reports: list[dict]) -> None:

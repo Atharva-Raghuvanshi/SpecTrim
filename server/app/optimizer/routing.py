@@ -1,13 +1,17 @@
 """P8 routing/cascade (M13.1) and P11 budget governor + circuit breakers (M13.2)."""
 from __future__ import annotations
 
+import os
 import re
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 
-CHEAP = "groq/openai/gpt-oss-20b"
-STRONG = "groq/openai/gpt-oss-120b"
+# Env-overridable so a Gemini (or other provider) deployment retargets the
+# cheap-first cascade without code changes, e.g. ACTIVE_CONFIG=gemini +
+# QO_ROUTER_CHEAP_MODEL=gemini/gemini-2.5-flash.
+CHEAP = os.environ.get("QO_ROUTER_CHEAP_MODEL", "groq/openai/gpt-oss-20b")
+STRONG = os.environ.get("QO_ROUTER_STRONG_MODEL", "groq/openai/gpt-oss-120b")
 
 HARD_STEP = re.compile(
     r"\b(architect|migrat|security|payment|concurr|race|schema design|refactor)\b", re.IGNORECASE
