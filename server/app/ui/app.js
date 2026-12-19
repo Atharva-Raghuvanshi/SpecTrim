@@ -1826,7 +1826,7 @@ document.querySelectorAll(".nav-btn").forEach((b) =>
 // hash navigation: show the right page on load and on back/forward
 function showPageFromHash() {
   const h = location.hash.replace("#", "");
-  if (["overview", "specs", "newspec", "connect"].includes(h)) showPage(h);
+  if (["overview", "playground", "specs", "newspec", "connect"].includes(h)) showPage(h);
 }
 window.addEventListener("hashchange", showPageFromHash);
 showPageFromHash();
@@ -1987,8 +1987,267 @@ api("/ui/api/health").then((h) => {
   $("health").textContent = "unreachable"; $("health").className = "health bad";
 });
 const initialHash = location.hash.replace("#", "");
-if (["overview", "specs", "newspec", "connect"].includes(initialHash)) {
+if (["overview", "playground", "specs", "newspec", "connect"].includes(initialHash)) {
   showPage(initialHash);
 } else {
   showPage("overview");
+}
+
+/* ---------- Playground ("Try it") + Sample Idea ---------- */
+function pgBuildPresets() {
+  const buildLines = [];
+  for (let i = 1; i < 55; i++) {
+    buildLines.push(`\u001b[32mINFO\u001b[0m [step ${String(i).padStart(3, "0")}] compiling module_${i % 7}.py ... ok`);
+  }
+  buildLines.push(
+    "\u001b[31mERROR\u001b[0m tests/test_auth.py::test_byok_header - AssertionError: expected 401 got 500",
+    "Traceback (most recent call last):",
+    '  File "server/app/security.py", line 110, in resolve_byok_context',
+    "    raise HTTPException(status_code=401)",
+  );
+  for (let i = 55; i < 85; i++) {
+    buildLines.push(`\u001b[33mWARN\u001b[0m [step ${String(i).padStart(3, "0")}] deprecation warning in legacy_shim.py`);
+  }
+  const ci = [
+    { role: "system", content: "You are a concise DevOps assistant." },
+    { role: "user", content: "Run the CI build and tell me why it failed." },
+    { role: "assistant", content: null, tool_calls: [{ id: "call_ci_1", type: "function", function: { name: "run_ci_build", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "call_ci_1", content: buildLines.join("\n") },
+    { role: "user", content: "In 2 bullets, why did the build fail and which file is implicated?" },
+  ];
+
+  const review = [{ role: "system", content: "You are a senior Python code reviewer." }];
+  for (let i = 1; i <= 5; i++) {
+    review.push({
+      role: "user",
+      content: (`Review note #${i}: Check rate_limiter, tenant_id derivation, and error redaction across middleware handlers. Make sure no secrets leak in logs or stack traces. `).repeat(3).trim(),
+    });
+    review.push({
+      role: "assistant",
+      content: `Acknowledged review note #${i}. Checked SlidingWindowRateLimiter, derive_tenant_id, and redact_secrets in security.py; all three paths mask sensitive headers.`,
+    });
+  }
+  review.push({ role: "user", content: "In 2 bullets, summarize the key security guarantees we verified." });
+
+  const traceLines = [];
+  for (let i = 1; i < 55; i++) {
+    traceLines.push(JSON.stringify({ ts: `2026-12-20T00:${String(i).padStart(2, "0")}:00Z`, endpoint: "/v1/chat/completions", status: 200, ms: 140 + i }));
+  }
+  traceLines.push(JSON.stringify({ ts: "2026-12-20T00:55:00Z", endpoint: "/v1/keys/verify", status: 502, error: "upstream timeout" }));
+  const trace = [
+    { role: "system", content: "You are an API reliability engineer." },
+    { role: "user", content: "Fetch the recent gateway trace logs." },
+    { role: "assistant", content: null, tool_calls: [{ id: "call_trace_1", type: "function", function: { name: "fetch_gateway_logs", arguments: '{"limit":55}' } }] },
+    { role: "tool", tool_call_id: "call_trace_1", content: traceLines.join("\n") },
+    { role: "user", content: "Which endpoint returned 502 and what was the error?" },
+  ];
+  return { ci, review, trace };
+}
+
+const PG_PRESETS = pgBuildPresets();
+
+function pgEstTokens(messages) {
+  return Math.max(1, Math.floor(JSON.stringify(messages).length / 4));
+}
+
+function pgParseMessages(raw) {
+  const txt = (raw || "").trim();
+  if (!txt) return [{ role: "user", content: "Summarize this API contract cleanly." }];
+  try {
+    const parsed = JSON.parse(txt);
+    if (Array.isArray(parsed)) return parsed;
+    if (parsed && Array.isArray(parsed.messages)) return parsed.messages;
+  } catch (_) { /* treat plain text as single user message */ }
+  return [{ role: "user", content: txt }];
+}
+
+function pgInferModel(apiKey) {
+  const saved = (sessionStorage.getItem("qo_byok_model") || "").trim();
+  if (saved) return saved;
+  if (apiKey.startsWith("AIza")) return "gemini/gemini-3.5-flash-lite";
+  if (apiKey.startsWith("gsk_")) return "groq/llama-3.1-8b-instant";
+  if (apiKey.startsWith("sk-ant-")) return "anthropic/claude-3-5-haiku-latest";
+  return "openai/gpt-4o-mini";
+}
+
+function pgLoadPreset(key) {
+  const msgs = PG_PRESETS[key] || PG_PRESETS.ci;
+  const ta = $("pg-prompt-input");
+  if (ta) ta.value = JSON.stringify(msgs, null, 2);
+  document.querySelectorAll("[data-pg-preset]").forEach((b) =>
+    b.classList.toggle("active", b.dataset.pgPreset === key));
+}
+
+async function runPlaygroundOptimize() {
+  const ta = $("pg-prompt-input");
+  const st = $("pg-opt-status");
+  const resBox = $("pg-opt-result");
+  const messages = pgParseMessages(ta ? ta.value : "");
+  const beforeEst = pgEstTokens(messages);
+  if (st) st.textContent = "Running /v1/optimize…";
+  try {
+    const r = await fetch("/v1/optimize", {
+      method: "POST",
+      headers: { ...headers(), "Content-Type": "application/json", "x-optimizer-mode": state.mode },
+      body: JSON.stringify({ messages }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok || !data.request) {
+      if (st) st.textContent = `Optimize failed (HTTP ${r.status}).`;
+      return;
+    }
+    const optMsgs = data.request.messages || [];
+    const afterEst = pgEstTokens(optMsgs);
+    const saved = beforeEst - afterEst;
+    const pct = beforeEst > 0 ? ((saved / beforeEst) * 100).toFixed(1) : "0.0";
+    const applied = (data.reports || []).filter((x) => x.changed).map((x) => x.pass);
+
+    const metricsEl = $("pg-opt-metrics");
+    if (metricsEl) {
+      metricsEl.replaceChildren(
+        domEl("div", { class: "pg-metric" }, domEl("div", { class: "pg-metric-lbl" }, "Before_est"), domEl("div", { class: "pg-metric-val" }, num(beforeEst))),
+        domEl("div", { class: "pg-metric" }, domEl("div", { class: "pg-metric-lbl" }, "After_est"), domEl("div", { class: "pg-metric-val" }, num(afterEst))),
+        domEl("div", { class: "pg-metric" }, domEl("div", { class: "pg-metric-lbl" }, "Saved_est"), domEl("div", { class: "pg-metric-val saved" }, num(saved))),
+        domEl("div", { class: "pg-metric" }, domEl("div", { class: "pg-metric-lbl" }, "Reduction"), domEl("div", { class: "pg-metric-val saved" }, `${pct}%`)),
+      );
+    }
+    const passesEl = $("pg-opt-passes");
+    if (passesEl) {
+      const children = [domEl("span", { class: "muted", style: "font-size:12px" }, "Applied passes:")];
+      if (applied.length) applied.forEach((p) => children.push(domEl("span", { class: "tag" }, p)));
+      else children.push(domEl("span", { class: "tag" }, "none"));
+      passesEl.replaceChildren(...children);
+    }
+    if ($("pg-before-pre")) $("pg-before-pre").textContent = JSON.stringify(messages, null, 2);
+    if ($("pg-after-pre")) $("pg-after-pre").textContent = JSON.stringify(optMsgs, null, 2);
+    if (resBox) resBox.classList.remove("hidden");
+    if (st) st.textContent = "Done (0 LLM calls).";
+  } catch (e) {
+    if (st) st.textContent = "Error: " + (e.message || "request failed");
+  }
+}
+
+async function runPlaygroundLive() {
+  const apiKey = (sessionStorage.getItem("qo_byok_key") || "").trim();
+  const hint = $("pg-byok-hint");
+  const st = $("pg-live-status");
+  const box = $("pg-live-result");
+  if (!apiKey) {
+    if (hint) hint.classList.remove("hidden");
+    if (st) st.textContent = "BYOK key required for live /v1 calls.";
+    return;
+  }
+  if (hint) hint.classList.add("hidden");
+
+  const model = pgInferModel(apiKey);
+  const rawMsgs = pgParseMessages($("pg-prompt-input") ? $("pg-prompt-input").value : "");
+  const nonce = Math.random().toString(36).slice(2, 8);
+  const msgs = rawMsgs.map((m, i) => (i === 0 && typeof m.content === "string"
+    ? { ...m, content: `${m.content} [pg:${nonce}]` }
+    : m));
+  const estBefore = pgEstTokens(msgs);
+
+  if (st) st.textContent = `Sending 2 requests via ${model}…`;
+  const rows = [];
+  let estAfter = estBefore;
+  try {
+    const optResp = await fetch("/v1/optimize", {
+      method: "POST",
+      headers: { ...headers(), "Content-Type": "application/json", "x-optimizer-mode": state.mode },
+      body: JSON.stringify({ messages: msgs }),
+    });
+    if (optResp.ok) {
+      const od = await optResp.json();
+      estAfter = pgEstTokens((od.request && od.request.messages) || msgs);
+    }
+
+    for (const callNum of [1, 2]) {
+      const t0 = performance.now();
+      const resp = await fetch("/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-provider-api-key": apiKey,
+          "x-optimizer-mode": state.mode,
+        },
+        body: JSON.stringify({ model, messages: msgs, max_tokens: 120 }),
+      });
+      const ms = Math.round(performance.now() - t0);
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        if (st) st.textContent = `Call #${callNum} failed (HTTP ${resp.status}): ${(data.error && data.error.message) || data.detail || "error"}`;
+        return;
+      }
+      const usage = data.usage || {};
+      rows.push({
+        call: `#${callNum}`,
+        actualIn: usage.prompt_tokens ?? "-",
+        actualOut: usage.completion_tokens ?? "-",
+        cacheHit: data.cache_hit ? "Yes (P9)" : "No",
+        ms,
+      });
+    }
+
+    if (box) {
+      const table = domEl("table", { class: "req-table" },
+        domEl("thead", {}, domEl("tr", {},
+          domEl("th", {}, "Call"),
+          domEl("th", {}, "Actual prompt tokens"),
+          domEl("th", {}, "Output tokens"),
+          domEl("th", {}, "Cache hit"),
+          domEl("th", {}, "Latency (ms)"),
+        )),
+        domEl("tbody", {}, ...rows.map((r) => domEl("tr", {},
+          domEl("td", {}, r.call),
+          domEl("td", { class: "tabular" }, String(r.actualIn)),
+          domEl("td", { class: "tabular" }, String(r.actualOut)),
+          domEl("td", {}, r.cacheHit),
+          domEl("td", { class: "tabular" }, String(r.ms)),
+        ))),
+      );
+      const note = domEl("p", { class: "muted", style: "margin:10px 0 10px;font-size:12px" },
+        `Model: ${model}. Deterministic estimate was ${num(estBefore)} → ${num(estAfter)} _est (chars/4); actual provider tokenization may differ.`);
+      const openBtn = domEl("button", { type: "button", class: "ghost" }, "Open Overview →");
+      openBtn.addEventListener("click", () => {
+        showPage("overview");
+        location.hash = "overview";
+      });
+      box.replaceChildren(table, note, openBtn);
+      box.classList.remove("hidden");
+    }
+    if (st) st.textContent = "Completed 2 live calls.";
+    refreshOverview();
+  } catch (e) {
+    if (st) st.textContent = "Live test error: " + (e.message || "network error");
+  }
+}
+
+document.querySelectorAll("[data-pg-preset]").forEach((btn) =>
+  btn.addEventListener("click", () => pgLoadPreset(btn.dataset.pgPreset)));
+if ($("pg-prompt-input")) pgLoadPreset("ci");
+if ($("pg-optimize-btn")) $("pg-optimize-btn").addEventListener("click", runPlaygroundOptimize);
+if ($("pg-live-btn")) $("pg-live-btn").addEventListener("click", runPlaygroundLive);
+if ($("pg-open-byok")) {
+  $("pg-open-byok").addEventListener("click", () => {
+    if (byokPop) {
+      byokPop.classList.remove("hidden");
+      if (byokBtn) byokBtn.setAttribute("aria-expanded", "true");
+      if ($("byok-key-input")) $("byok-key-input").focus();
+    }
+  });
+}
+if ($("pg-goto-newspec")) {
+  $("pg-goto-newspec").addEventListener("click", () => {
+    showPage("newspec");
+    location.hash = "newspec";
+  });
+}
+if ($("fill-sample-idea")) {
+  $("fill-sample-idea").addEventListener("click", () => {
+    const inp = $("idea-input");
+    if (inp) {
+      inp.value = "Build a lightweight URL shortener API with POST /links to create short codes, GET /{code} to redirect, click-count analytics, and per-key rate limiting.";
+      inp.focus();
+    }
+  });
 }

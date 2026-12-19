@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Query Optimizer — AI Token Optimization Dashboard</title>
-<link rel="stylesheet" href="styles.css?v=wp27">
+<link rel="stylesheet" href="styles.css?v=wp28">
 </head>
 <body>
 <div class="stage">
@@ -19,6 +19,7 @@
 
       <nav class="pill-nav" aria-label="Primary">
         <button type="button" class="nav-btn active" data-page="overview">Overview</button>
+        <button type="button" class="nav-btn" data-page="playground">Try it</button>
         <button type="button" class="nav-btn" data-page="specs">Specs</button>
         <button type="button" class="nav-btn" data-page="newspec">New spec</button>
         <button type="button" class="nav-btn" data-page="connect">Connect</button>
@@ -243,6 +244,7 @@
             <textarea id="idea-input" rows="4" placeholder="Describe the product idea, user stories, constraints, or feature requirements…"></textarea>
             <div class="row">
               <input id="idem-input" placeholder="Idempotency-Key (optional)" />
+              <button type="button" id="fill-sample-idea" class="ghost">Fill sample idea</button>
               <button id="create-spec" class="primary">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="vertical-align:middle;margin-right:4px"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                 Create session
@@ -269,6 +271,74 @@
 
           <div id="spec-progress" class="muted" style="margin-top:12px">Idle.</div>
           <div id="questions-box" class="hidden"></div>
+        </div>
+      </section>
+
+      <!-- ============ Try it (Playground) ============ -->
+      <section id="page-playground" class="page hidden">
+        <div class="section-head">
+          <div>
+            <h1>Try it</h1>
+            <p class="subtitle">Test deterministic compaction (0 LLM calls) or live BYOK proxy savings directly in your browser.</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Key-free Compaction Preview</h2>
+            <span class="tag">Deterministic _est (chars/4) — 0 LLM calls</span>
+          </div>
+          <p class="muted" style="margin-top:0">Pick a realistic bulky prompt or edit the JSON messages array below, then run <code>POST /v1/optimize</code>.</p>
+          <div class="pg-presets" role="group" aria-label="Sample prompts">
+            <button type="button" class="chip-btn active" data-pg-preset="ci">CI Build Log</button>
+            <button type="button" class="chip-btn" data-pg-preset="review">Multi-Turn Review</button>
+            <button type="button" class="chip-btn" data-pg-preset="trace">API Trace JSON</button>
+          </div>
+          <textarea id="pg-prompt-input" rows="8" aria-label="Prompt messages JSON or text"></textarea>
+          <div class="row">
+            <button type="button" id="pg-optimize-btn" class="primary">Run compaction preview</button>
+            <span id="pg-opt-status" class="muted"></span>
+          </div>
+          <div id="pg-opt-result" class="hidden" style="margin-top:14px">
+            <div class="pg-metrics" id="pg-opt-metrics"></div>
+            <div class="pg-passes" id="pg-opt-passes"></div>
+            <div class="pg-compare">
+              <div>
+                <div class="pg-col-head">Before (original)</div>
+                <pre class="snippet pg-pre" id="pg-before-pre"></pre>
+              </div>
+              <div>
+                <div class="pg-col-head">After (compacted)</div>
+                <pre class="snippet pg-pre" id="pg-after-pre"></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Live Proxy Savings Test</h2>
+            <span class="tag">BYOK · x-provider-api-key</span>
+          </div>
+          <p class="muted" style="margin-top:0">Sends the prompt above twice sequentially to <code>POST /v1/chat/completions</code> to measure actual provider tokens on call #1 and a P9 cache hit on call #2.</p>
+          <div class="row" style="margin-top:8px">
+            <button type="button" id="pg-live-btn" class="primary">Send 2 sample requests to /v1</button>
+            <span id="pg-live-status" class="muted"></span>
+          </div>
+          <div id="pg-byok-hint" class="pg-hint hidden">
+            <span>Add your BYOK key in <code>sessionStorage</code> to run live <code>/v1</code> requests (no server key stored).</span>
+            <button type="button" id="pg-open-byok" class="ghost">Set BYOK key</button>
+          </div>
+          <div id="pg-live-result" class="hidden" style="margin-top:14px"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Spec Generation</h2>
+            <span class="tag">OpenAPI · Schemas · Architecture</span>
+          </div>
+          <p class="muted" style="margin-top:0">Generate a full OpenAPI 3.1 contract, sub-specs, and validation report from a 1-click sample product idea (requires BYOK active).</p>
+          <button type="button" id="pg-goto-newspec" class="ghost">Go to New spec →</button>
         </div>
       </section>
 
@@ -310,6 +380,6 @@
     </main>
   </div>
 </div>
-<script src="app.js?v=wp27"></script>
+<script src="app.js?v=wp28"></script>
 </body>
 </html>

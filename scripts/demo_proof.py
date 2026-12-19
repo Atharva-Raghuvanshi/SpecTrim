@@ -88,7 +88,8 @@ def build_bulky_prompts(nonce: str = "") -> list[tuple[str, list[dict[str, Any]]
     build_log = "\n".join(
         [f"\x1b[32mINFO\x1b[0m [step {i:03d}] compiling module_{i % 7}.py ... ok" for i in range(1, 55)]
         + [
-            "\x1b[31mERROR\x1b[0m tests/test_auth.py::test_byok_header - AssertionError: expected 401 got 500",
+            "\x1b[31mERROR\x1b[0m tests/test_auth.py::test_byok_header - "
+            "AssertionError: expected 401 got 500",
             "Traceback (most recent call last):",
             '  File "server/app/security.py", line 110, in resolve_byok_context',
             "    raise HTTPException(status_code=401)",
@@ -138,10 +139,20 @@ def build_bulky_prompts(nonce: str = "") -> list[tuple[str, list[dict[str, Any]]
     })
 
     trace_lines = [
-        json.dumps({"ts": f"2026-12-20T00:{i:02d}:00Z", "endpoint": "/v1/chat/completions", "status": 200, "ms": 140 + i})
+        json.dumps({
+            "ts": f"2026-12-20T00:{i:02d}:00Z",
+            "endpoint": "/v1/chat/completions",
+            "status": 200,
+            "ms": 140 + i,
+        })
         for i in range(1, 55)
     ] + [
-        json.dumps({"ts": "2026-12-20T00:55:00Z", "endpoint": "/v1/keys/verify", "status": 502, "error": "upstream timeout"})
+        json.dumps({
+            "ts": "2026-12-20T00:55:00Z",
+            "endpoint": "/v1/keys/verify",
+            "status": 502,
+            "error": "upstream timeout",
+        })
     ]
     p3 = [
         {"role": "system", "content": f"You are an API reliability engineer.{tag}"},
@@ -163,7 +174,7 @@ def build_bulky_prompts(nonce: str = "") -> list[tuple[str, list[dict[str, Any]]
 
     return [
         ("1. CI Build Log", p1),
-        ("2. Multi-Turn Review", p2 := prior_turns),
+        ("2. Multi-Turn Review", prior_turns),
         ("3. API Trace JSON", p3),
     ]
 
@@ -173,7 +184,10 @@ def run_key_free(base_url: str) -> int:
     print("Zero LLM calls; deterministic token estimates only (_est = len(json)//4).\n")
     prompts = build_bulky_prompts()
 
-    header = f"{'Prompt':<24} | {'Before_est':>10} | {'After_est':>9} | {'Saved':>7} | {'%':>6} | {'Applied Passes'}"
+    header = (
+        f"{'Prompt':<24} | {'Before_est':>10} | {'After_est':>9} | "
+        f"{'Saved':>7} | {'%':>6} | {'Applied Passes'}"
+    )
     print(header)
     print("-" * len(header))
 
@@ -207,7 +221,10 @@ def run_key_free(base_url: str) -> int:
         total_saved = total_before - total_after
         total_pct = total_saved / total_before * 100.0
         print("-" * len(header))
-        print(f"{'TOTAL':<24} | {total_before:>10} | {total_after:>9} | {total_saved:>7} | {total_pct:>5.1f}% |")
+        print(
+            f"{'TOTAL':<24} | {total_before:>10} | {total_after:>9} | "
+            f"{total_saved:>7} | {total_pct:>5.1f}% |"
+        )
 
     return 1 if failures else 0
 
@@ -231,7 +248,10 @@ def run_live_proxy_proof(base_url: str, api_key: str, model: str) -> int:
     }
     payload = {"model": model, "messages": messages, "max_tokens": 120}
 
-    print(f"{'Call':<12} | {'Est_Before':>10} | {'Est_After':>9} | {'Actual_In':>9} | {'Actual_Out':>10} | {'Cache_Hit':<9} | {'Latency_ms':>10}")
+    print(
+        f"{'Call':<12} | {'Est_Before':>10} | {'Est_After':>9} | "
+        f"{'Actual_In':>9} | {'Actual_Out':>10} | {'Cache_Hit':<9} | {'Latency_ms':>10}"
+    )
     print("-" * 84)
 
     for idx in (1, 2):
@@ -252,7 +272,8 @@ def run_live_proxy_proof(base_url: str, api_key: str, model: str) -> int:
         actual_out = usage.get("completion_tokens", "-")
         cache_hit = bool(resp.get("cache_hit", False))
         print(
-            f"Call #{idx:<6} | {est_before:>10} | {est_after:>9} | {str(actual_in):>9} | {str(actual_out):>10} | {str(cache_hit):<9} | {ms:>10}"
+            f"Call #{idx:<6} | {est_before:>10} | {est_after:>9} | "
+            f"{str(actual_in):>9} | {str(actual_out):>10} | {str(cache_hit):<9} | {ms:>10}"
         )
     return 0
 
@@ -294,7 +315,10 @@ def run_live_spec_proof(base_url: str, api_key: str, model: str) -> int:
                 print("Session awaiting_user but no unanswered questions returned.")
                 return 1
             answers = [
-                {"id": q["id"], "answer": "Keep it minimal: SQLite/Postgres, 100 req/min rate limit, JSON responses."}
+                {
+                    "id": q["id"],
+                    "answer": "Keep it minimal: SQLite/Postgres, 100 req/min rate limit, JSON responses.",
+                }
                 for q in questions
             ]
             ans_status, ans_resp = http_json(
@@ -328,7 +352,9 @@ def run_live_spec_proof(base_url: str, api_key: str, model: str) -> int:
 
     has_openapi = bool(openapi.get("paths"))
     has_mermaid = bool(isinstance(speech, dict) and speech.get("diagrams"))
-    has_build_pack = bool(isinstance(speech, dict) and (speech.get("build_pack") or speech.get("build_pack_md")))
+    has_build_pack = bool(
+        isinstance(speech, dict) and (speech.get("build_pack") or speech.get("build_pack_md"))
+    )
 
     print("\n--- Generated Spec Summary ---")
     print(f"Session ID      : {session_id}")

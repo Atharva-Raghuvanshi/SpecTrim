@@ -1136,6 +1136,41 @@ textarea {
 .buildpack-tabs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: var(--sp-1) 0 var(--sp-2); }
 .buildpack-pre { max-height: 520px; overflow-y: auto; }
 
+/* Playground (Try it) */
+.pg-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: var(--sp-2); }
+.pg-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+}
+.pg-metric {
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  padding: 10px 12px;
+  background: var(--bg2);
+}
+.pg-metric-lbl { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.4px; }
+.pg-metric-val { font-size: 20px; font-weight: 700; color: var(--text-strong); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.pg-metric-val.saved { color: var(--accent2); }
+.pg-passes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: var(--sp-2); }
+.pg-compare { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-2); }
+.pg-col-head { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+.pg-pre { max-height: 260px; overflow: auto; margin: 0; font-size: 12px; }
+.pg-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  font-size: 13px;
+}
+
 /* Responsive */
 @media (max-width: 1120px) {
   .bento-hero { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
@@ -1145,7 +1180,8 @@ textarea {
 @media (max-width: 760px) {
   .stage { padding: 8px; }
   .shell { border-radius: 16px; }
-  .bento-hero, .grid-2, .lint-top { grid-template-columns: minmax(0, 1fr); }
+  .bento-hero, .grid-2, .lint-top, .pg-compare { grid-template-columns: minmax(0, 1fr); }
+  .pg-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .topbar { padding: 12px; }
   main { padding: 14px; }
