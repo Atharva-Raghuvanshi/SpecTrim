@@ -1133,3 +1133,67 @@ TOTAL                                     764     83    89%
 Required test coverage of 80% reached. Total coverage: 89.14%
 202 passed, 2 warnings in 60.05s (0:01:00)
 ```
+
+## WP25 — Free-tier Gemini Flash-Lite evals, pacing, and honest report (2026-12-19)
+
+**Date:** 2026-12-19
+**Status:** DONE (strict ₹0 free-tier budget; 213 passed / 0 skipped with live Postgres, ruff + mypy clean, coverage 89.40% ≥ 80% gate).
+
+### What was done
+- **`config/models.yaml` (`single_model`, `qwen_builder`, `gemini` untouched):**
+  - Added `gemini_free` profile routing ALL stages (default + 7 core + 4 speech: `lint`, `speech_spec`, `test_cases`, `diagrams`) to `gemini/gemini-3.5-flash-lite`, omitting `temperature`, setting `reasoning_effort: low`, and leaving `fallback_model` unset so `gemini-3.8-flash`'s tight daily cap is never hit.
+- **`server/app/gateway/config.py` & `server/app/gateway/litellm_gateway.py`:**
+  - Added `is_gemini_3(model)` helper and extended `StageModelCfg` with `temperature: float | None = None` and `reasoning_effort: str | None = None` (rejects `reasoning_effort="minimal"` on `gemini-3.8-flash`; keeps `temperature=0.2` default for non-Gemini-3 models).
+  - Updated `LiteLLMGateway` to omit `temperature` for Gemini 3.x models (even when set on a profile), explicitly forward `reasoning_effort` when set (skipping `minimal` on `gemini-3.8-flash`), and support optional `min_interval_s` pacing across consecutive calls and 429 retries.
+- **`evals/quota.py` & `evals/runner.py`:**
+  - Added Gemini free-tier quota constants (`GEMINI_MAX_RPM=15`, `GEMINI_MAX_RPD=500`, `GEMINI_RPD_THRESHOLD=450`, `GEMINI_TPM_THRESHOLD=200000`) and updated `normalize_key()` to strip `gemini/` so `gemini/gemini-3.5-flash-lite` and bare `gemini-3.5-flash-lite` share one counter (merged the live `quota.json` split entry cleanly to 220 requests).
+  - Updated `evals/runner.py` to resolve `active_config` / `primary_model` dynamically instead of hardcoding `groq/openai/gpt-oss-120b`, add `--call-pace-s`, persist `stamp` + `active_config` + `primary_model` on each record for safe resumption, and stop immediately + save progress when a daily-limit 429 (RPD/TPD) is hit.
+- **Zero-network unit tests:**
+  - Added tests in `server/tests/test_gateway_config.py`, `server/tests/test_litellm_gateway.py`, and `server/tests/test_quota_wp13.py` covering `gemini_free` resolution, `gemini-3.8-flash` `minimal` rejection, `temperature` omission, `reasoning_effort` forwarding, `min_interval_s` pacing across 429 retries, Gemini RPD cap check/normalization, and `runner.py` clean daily-429 stop/save.
+- **Demo harnesses (`evals/agents/tool_agent.py`, `evals/agents/mcp_client.py`):**
+  - Added optional `DEMO_MODEL` and `API_BASE` env overrides (defaulting to `groq/openai/gpt-oss-20b` and `http://127.0.0.1:8001`).
+- **Live ₹0 free-tier results (`ACTIVE_CONFIG=gemini_free`, paced `5s/call`):**
+  - `smoke-real`: PASS (`model=gemini-3.5-flash-lite`, `latency_ms=2156`, `usage={'prompt_tokens': 8, 'completion_tokens': 1, 'total_tokens': 9}`, `cost_usd=4.9e-06`, `text='pong'`).
+  - `POST /speech/lint` (synthetic messy transcript with self-corrections): `HTTP 200`, `model=gemini-3.5-flash-lite`, `latency_ms=4709`, `usage={'prompt_tokens': 1021, 'completion_tokens': 1075, 'total_tokens': 2096}`, `contradictions=0`, `missing_decisions=5`, `questions=4`, `readiness={'baseline': 80, 'current': 80}`.
+  - Transcript-to-spec (`run_pipeline`, `input_type='transcript'`): PASS — all 9 stages (`analyzer`, `classifier`, `contract`, `decomposer`, `diagrams`, `lint`, `spec_writer`, `speech_spec`, `test_cases`), `15523` tokens, `schema_ok/openapi_lint_ok/consistency_ok=true`, `warnings=[]`, `sub_specs=4`, `test_cases=12`, flowchart + ER diagram present, build pack `27094` chars.
+  - **E1/E2 (`n=30`, `evals/results/e1_e2_gemini_lite.json`):** `ran=30`, `completed=30`, `infra_aborted=0`, `quality_fail=0`, E1 validity **30/30 (100%)**, E2 micro **P=0.829 / R=0.690** (`tp=29, fp=6, fn=13`), `tokens_total_est=208983` (~48% fewer than WP17 Groq baseline `399595`), `elapsed_s=1135.6`, price-table est. `$0.2601` (actual ₹0 free tier). WP17 Groq baselines untouched.
+  - `demo-proxy` (`DEMO_MODEL=gemini/gemini-3.5-flash-lite`, mode `safe`, local `uvicorn` + `SelectorEventLoop` against live Postgres): exit 0, OpenAI 8 events + Anthropic 8 events, `/stats` `+8` requests, `tokens_baseline_est +2932`, `tokens_actual +1286`, `tokens_saved_est +1646`, `cache_hits +1`. Saved `docs/demo/proxy_proof.md`.
+  - `demo-mcp` (stdio MCP SDK client): exit 0, handshake + `create_spec` (201, `ses_9e9fe6773398`) + `savings_report` (200); hardcoded old session ID `ses_0d9ca49a6000` returned 404 on `get_context` (logged for WP26). Saved `docs/demo/mcp_transcript.md`.
+- **Docs:**
+  - Removed dead `evals/BENCHMARK_STATUS.md` link from `README.md`.
+  - Updated `evals/make_report.py`, regenerated `evals/REPORT.md`, and refreshed `README.md` with exact measured `n` for Groq WP17 baseline and `gemini_free` (`gemini/gemini-3.5-flash-lite`). Kept full `E4b`/`E5`/`E3b` matrices honestly marked `NOT MEASURED (free-tier ₹0 scope)` with paid/BYOK CLI commands.
+
+### Decisions / Assumptions
+- Strict ₹0 free-tier budget: routed all stages to `gemini/gemini-3.5-flash-lite` (~15 RPM / ~500 RPD) and skipped full `E4b`/`E5`/`E3b` matrices.
+- LiteLLM returns bare model ID `gemini-3.5-flash-lite` without the `gemini/` prefix; normalized both to one counter in `evals/quota.py`.
+- Rebuilding `queryoptimizer-api-1` was cancelled mid-pull (very slow `python:3.12-slim` download); demos ran via local `uvicorn` with `asyncio.SelectorEventLoop()` on `127.0.0.1:8009` against the live Postgres container on `5433`.
+- `.env` checked via boolean presence only (`env_exists=True GEMINI_API_KEY_present=True`); never read, printed, or committed.
+
+### Open issues
+- `insights_cache` in `server/app/ui_api.py` / `main.py` needs `tenant_id` scoping in WP26 (alongside migration `007_*.sql`).
+- `evals/agents/mcp_client.py` references hardcoded `ses_0d9ca49a6000` which 404s on current DB (fix in WP26).
+- `POST /speech/lint` on `gemini-3.5-flash-lite` reported `0` contradictions on the synthetic self-correcting transcript while flagging 5 missing decisions / 4 questions — worth evaluating prompt sensitivity on `gemini-3.8-flash` when paid/BYOK is available.
+- `worker` containers stopped after pytest; restart with `docker compose start worker` when resuming live worker runs.
+
+### Verify
+```
+$ docker compose stop worker
+ Container queryoptimizer-worker-2 Stopping
+ Container queryoptimizer-worker-1 Stopping
+ Container queryoptimizer-worker-1 Stopped
+ Container queryoptimizer-worker-2 Stopped
+
+$ .venv/Scripts/python.exe -m ruff check --no-cache .
+All checks passed!
+
+$ .venv/Scripts/python.exe -m mypy --no-incremental --cache-dir "C:\Users\Admin\AppData\Local\Temp\mypy_cache_wp25" server/app
+Success: no issues found in 63 source files
+
+$ .venv/Scripts/python.exe -m pytest
+====================== 213 passed, 2 warnings in 46.94s =======================
+
+$ .venv/Scripts/python.exe -m pytest -q --cov=app.pipeline --cov=app.schemas --cov=app.storage --cov=app.diffing --cov=app.validators --cov-report=term --cov-fail-under=80
+TOTAL                                     764     81    89%
+Required test coverage of 80% reached. Total coverage: 89.40%
+213 passed, 2 warnings in 53.93s
+```

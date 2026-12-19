@@ -15,9 +15,10 @@ os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 import litellm
 
 from .base import CompletionResult, GatewayError, GatewayRateLimited, Usage
-from .config import GatewayConfig, StageModelCfg
+from .config import GatewayConfig, StageModelCfg, is_gemini_3
 
 SleepFn = Callable[[float], None]
+ClockFn = Callable[[], float]
 
 MAX_RETRIES = 4  # extra attempts after the first (5 calls total)
 BASE_DELAY_S = 0.5
@@ -54,13 +55,29 @@ class LiteLLMGateway:
         config: GatewayConfig,
         *,
         sleep_fn: SleepFn = time.sleep,
+        clock_fn: ClockFn = time.monotonic,
         max_retries: int = MAX_RETRIES,
         base_delay: float = BASE_DELAY_S,
+        min_interval_s: float = 0.0,
     ) -> None:
         self._config = config
         self._sleep = sleep_fn
+        self._clock = clock_fn
         self._max_retries = max_retries
         self._base_delay = base_delay
+        self._min_interval_s = max(0.0, float(min_interval_s))
+        self._last_call_at: float | None = None
+
+    def _pace(self) -> None:
+        if self._min_interval_s <= 0:
+            return
+        now = self._clock()
+        if self._last_call_at is not None:
+            remaining = self._min_interval_s - (now - self._last_call_at)
+            if remaining > 0:
+                self._sleep(remaining)
+                now = self._clock()
+        self._last_call_at = now
 
     def complete(self, stage: str, messages: list[dict[str, str]]) -> CompletionResult:
         cfg = self._config.for_stage(stage)
@@ -81,15 +98,22 @@ class LiteLLMGateway:
         model = model_override or cfg.model
         last_rate_limit: Exception | None = None
         for attempt in range(self._max_retries + 1):
+            self._pace()
             start = time.perf_counter()
+            kwargs: dict[str, object] = {
+                "model": model,
+                "messages": messages,
+                "max_tokens": cfg.max_tokens,
+                "timeout": 120,  # a hung provider call must not stall the run
+            }
+            if cfg.temperature is not None and not is_gemini_3(model):
+                kwargs["temperature"] = cfg.temperature
+            if cfg.reasoning_effort is not None and not (
+                cfg.reasoning_effort == "minimal" and "gemini-3.8-flash" in model.lower()
+            ):
+                kwargs["reasoning_effort"] = cfg.reasoning_effort
             try:
-                resp = litellm.completion(
-                    model=model,
-                    messages=messages,
-                    temperature=cfg.temperature,
-                    max_tokens=cfg.max_tokens,
-                    timeout=120,  # a hung provider call must not stall the run
-                )
+                resp = litellm.completion(**kwargs)
             except Exception as exc:  # noqa: BLE001 - gateway wraps all provider errors
                 if _is_rate_limited(exc):
                     last_rate_limit = exc

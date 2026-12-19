@@ -24,7 +24,7 @@ SERVER_DIR = REPO_ROOT / "server"
 async def run_mcp_client() -> dict[str, Any]:
     env = os.environ.copy()
     env["PYTHONPATH"] = str(SERVER_DIR)
-    env["API_BASE"] = "http://127.0.0.1:8001"
+    env["API_BASE"] = os.environ.get("API_BASE", "http://127.0.0.1:8001")
     env["PYTHONUNBUFFERED"] = "1"
 
     server_params = StdioServerParameters(

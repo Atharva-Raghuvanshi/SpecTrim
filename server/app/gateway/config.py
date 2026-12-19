@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 DEFAULT_PATH = "config/models.yaml"
 
@@ -14,11 +14,26 @@ class ConfigError(RuntimeError):
     pass
 
 
+def is_gemini_3(model: str) -> bool:
+    """True for Gemini 3.x model IDs (sampling params like temperature omitted)."""
+    m = model.strip().lower()
+    return m.startswith("gemini/gemini-3") or m.startswith("gemini-3")
+
+
 class StageModelCfg(BaseModel):
     model: str
-    temperature: float = 0.2
+    temperature: float | None = None
     max_tokens: int = 4096
     fallback_model: str | None = None
+    reasoning_effort: str | None = None
+
+    @model_validator(mode="after")
+    def _validate_gemini_params(self) -> StageModelCfg:
+        if self.reasoning_effort == "minimal" and "gemini-3.8-flash" in self.model.lower():
+            raise ValueError("reasoning_effort='minimal' is not supported on gemini-3.8-flash")
+        if self.temperature is None and not is_gemini_3(self.model):
+            self.temperature = 0.2
+        return self
 
 
 class GatewayConfig(BaseModel):

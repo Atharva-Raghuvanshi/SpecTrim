@@ -128,11 +128,13 @@ What this does:
 
 ## Results
 
-Prompt tokens saved is a ledger estimate; see the paired benchmark for measured results.
+Prompt tokens saved is a ledger estimate; see [`evals/REPORT.md`](evals/REPORT.md) for measured results and exact reproduction commands.
 
-- Measured results: [evals/REPORT.md](evals/REPORT.md) — E1 validity **10/10 completed runs** (2 aborted by Groq free-tier 429s), E2 question recall **0.76** / precision **0.38** (precision limited by label vocabulary vs analyzer breadth — known, logged).
-- E3 downstream lift and E4 before/after on a multi-turn agent session: harness slots exist, **not yet measured** (free-tier rate limits make paired runs infra-noisy).
-- Paired benchmark: [`evals/REPORT.md`](evals/REPORT.md) and [`evals/BENCHMARK_STATUS.md`](evals/BENCHMARK_STATUS.md).
+- **E1/E2 — Groq WP17 baseline (`n=30`, `gpt-oss-120b`/`20b`):** E1 validity **30/30 (100%)**, E2 micro precision **0.596** / recall **0.810** (`tp=34, fp=23, fn=8`, `399,595` tokens).
+- **E1/E2 — Gemini Flash-Lite (`gemini_free`, `n=30`, `gemini/gemini-3.5-flash-lite`, ₹0 free tier):** E1 validity **30/30 (100%)**, E2 micro precision **0.829** / recall **0.690** (`tp=29, fp=6, fn=13`, `208,983` tokens, `0` infra_aborted, paced `5s/call`).
+- **WP25 live checks (`gemini_free`):** `smoke-real` PASS, `POST /speech/lint` HTTP 200, transcript-to-spec PASS (9/9 stages, 12 BDD tests, flowchart + ER diagram, 0 warnings), `demo-proxy` PASS (OpenAI + Anthropic multi-turn tool dialogues), `demo-mcp` handshake/`create_spec`/`savings_report` PASS.
+- **NOT MEASURED (free-tier ₹0 scope):** full `E4b`, full `E5` ablation, and `E3b` multi-file lift matrices (exact paid/BYOK CLI commands are listed in [`evals/REPORT.md`](evals/REPORT.md)).
+- Full report: [`evals/REPORT.md`](evals/REPORT.md).
 
 ## Honest status
 

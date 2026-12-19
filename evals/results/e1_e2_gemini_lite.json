@@ -1,0 +1,953 @@
+{
+  "active_config": "gemini_free",
+  "primary_model": "gemini/gemini-3.5-flash-lite",
+  "ran": 30,
+  "completed": 30,
+  "infra_aborted": 0,
+  "quality_fail": 0,
+  "e1": {
+    "valid": 30,
+    "invalid": 0,
+    "validity_rate": 1.0
+  },
+  "e2": {
+    "micro_tp": 29,
+    "micro_fp": 6,
+    "micro_fn": 13,
+    "micro_precision": 0.8285714285714286,
+    "micro_recall": 0.6904761904761905
+  },
+  "tokens_total_est": 208983,
+  "cost_usd_reported": 0.2600965,
+  "elapsed_s": 1135.6,
+  "per_prompt": [
+    {
+      "id": "P01",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 6362,
+      "cost_usd": 0.0074526,
+      "questions": [
+        "data_ownership"
+      ],
+      "tp_fp_fn": [
+        1,
+        0,
+        0
+      ],
+      "valid": true
+    },
+    {
+      "id": "P02",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 8032,
+      "cost_usd": 0.011405400000000001,
+      "questions": [
+        "auth_model",
+        "data_ownership",
+        "payments"
+      ],
+      "tp_fp_fn": [
+        3,
+        0,
+        0
+      ],
+      "valid": true
+    },
+    {
+      "id": "P03",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 7537,
+      "cost_usd": 0.0101679,
+      "questions": [],
+      "tp_fp_fn": [
+        0,
+        0,
+        2
+      ],
+      "valid": true
+    },
+    {
+      "id": "P04",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 7638,
+      "cost_usd": 0.0094854,
+      "questions": [
+        "data_ownership"
+      ],
+      "tp_fp_fn": [
+        0,
+        1,
+        1
+      ],
+      "valid": true
+    },
+    {
+      "id": "P05",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 7012,
+      "cost_usd": 0.0090226,
+      "questions": [
+        "data_ownership"
+      ],
+      "tp_fp_fn": [
+        1,
+        0,
+        0
+      ],
+      "valid": true
+    },
+    {
+      "id": "P06",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 6431,
+      "cost_usd": 0.008021100000000001,
+      "questions": [
+        "data_ownership"
+      ],
+      "tp_fp_fn": [
+        1,
+        0,
+        0
+      ],
+      "valid": true
+    },
+    {
+      "id": "P07",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 6733,
+      "cost_usd": 0.0082921,
+      "questions": [],
+      "tp_fp_fn": [
+        0,
+        0,
+        2
+      ],
+      "valid": true
+    },
+    {
+      "id": "P08",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 6295,
+      "cost_usd": 0.0064975,
+      "questions": [],
+      "tp_fp_fn": [
+        0,
+        0,
+        0
+      ],
+      "valid": true
+    },
+    {
+      "id": "P09",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 7382,
+      "cost_usd": 0.009734200000000002,
+      "questions": [
+        "auth_model",
+        "data_ownership"
+      ],
+      "tp_fp_fn": [
+        2,
+        0,
+        0
+      ],
+      "valid": true
+    },
+    {
+      "id": "P10",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 7006,
+      "cost_usd": 0.0087766,
+      "questions": [],
+      "tp_fp_fn": [
+        0,
+        0,
+        0
+      ],
+      "valid": true
+    },
+    {
+      "id": "P11",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 6621,
+      "cost_usd": 0.0078889,
+      "questions": [
+        "data_ownership"
+      ],
+      "tp_fp_fn": [
+        1,
+        0,
+        0
+      ],
+      "valid": true
+    },
+    {
+      "id": "P12",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 7527,
+      "cost_usd": 0.0101077,
+      "questions": [
+        "auth_model",
+        "payments"
+      ],
+      "tp_fp_fn": [
+        2,
+        0,
+        1
+      ],
+      "valid": true
+    },
+    {
+      "id": "P13",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 7129,
+      "cost_usd": 0.009097300000000001,
+      "questions": [
+        "auth_model",
+        "data_ownership"
+      ],
+      "tp_fp_fn": [
+        2,
+        0,
+        0
+      ],
+      "valid": true
+    },
+    {
+      "id": "P14",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 6941,
+      "cost_usd": 0.008688900000000001,
+      "questions": [
+        "auth_model",
+        "data_ownership"
+      ],
+      "tp_fp_fn": [
+        2,
+        0,
+        0
+      ],
+      "valid": true
+    },
+    {
+      "id": "P15",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 6644,
+      "cost_usd": 0.0081092,
+      "questions": [
+        "auth_model",
+        "data_ownership"
+      ],
+      "tp_fp_fn": [
+        1,
+        1,
+        0
+      ],
+      "valid": true
+    },
+    {
+      "id": "P16",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 7811,
+      "cost_usd": 0.010637300000000002,
+      "questions": [
+        "data_ownership"
+      ],
+      "tp_fp_fn": [
+        1,
+        0,
+        1
+      ],
+      "valid": true
+    },
+    {
+      "id": "P17",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 6137,
+      "cost_usd": 0.007028700000000001,
+      "questions": [],
+      "tp_fp_fn": [
+        0,
+        0,
+        0
+      ],
+      "valid": true
+    },
+    {
+      "id": "P18",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 8303,
+      "cost_usd": 0.0113085,
+      "questions": [
+        "auth_model",
+        "data_ownership",
+        "payments"
+      ],
+      "tp_fp_fn": [
+        3,
+        0,
+        0
+      ],
+      "valid": true
+    },
+    {
+      "id": "P19",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 6981,
+      "cost_usd": 0.0085799,
+      "questions": [
+        "data_ownership"
+      ],
+      "tp_fp_fn": [
+        1,
+        0,
+        1
+      ],
+      "valid": true
+    },
+    {
+      "id": "P20",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 7036,
+      "cost_usd": 0.0087922,
+      "questions": [
+        "data_ownership"
+      ],
+      "tp_fp_fn": [
+        1,
+        0,
+        0
+      ],
+      "valid": true
+    },
+    {
+      "id": "P21",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 6792,
+      "cost_usd": 0.007539799999999999,
+      "questions": [
+        "auth_model",
+        "data_ownership"
+      ],
+      "tp_fp_fn": [
+        1,
+        1,
+        0
+      ],
+      "valid": true
+    },
+    {
+      "id": "P22",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 8775,
+      "cost_usd": 0.012435700000000001,
+      "questions": [
+        "data_ownership"
+      ],
+      "tp_fp_fn": [
+        1,
+        0,
+        0
+      ],
+      "valid": true
+    },
+    {
+      "id": "P23",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 6784,
+      "cost_usd": 0.008419600000000001,
+      "questions": [
+        "auth_model",
+        "data_ownership"
+      ],
+      "tp_fp_fn": [
+        1,
+        1,
+        1
+      ],
+      "valid": true
+    },
+    {
+      "id": "P24",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 6980,
+      "cost_usd": 0.008687400000000001,
+      "questions": [
+        "data_ownership"
+      ],
+      "tp_fp_fn": [
+        1,
+        0,
+        1
+      ],
+      "valid": true
+    },
+    {
+      "id": "P25",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 6788,
+      "cost_usd": 0.008209600000000001,
+      "questions": [
+        "auth_model"
+      ],
+      "tp_fp_fn": [
+        0,
+        1,
+        1
+      ],
+      "valid": true
+    },
+    {
+      "id": "P26",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 7243,
+      "cost_usd": 0.0094021,
+      "questions": [
+        "data_ownership"
+      ],
+      "tp_fp_fn": [
+        1,
+        0,
+        1
+      ],
+      "valid": true
+    },
+    {
+      "id": "P27",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 4995,
+      "cost_usd": 0.0048557,
+      "questions": [],
+      "tp_fp_fn": [
+        0,
+        0,
+        0
+      ],
+      "valid": true
+    },
+    {
+      "id": "P28",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 7148,
+      "cost_usd": 0.0085926,
+      "questions": [
+        "auth_model",
+        "data_ownership"
+      ],
+      "tp_fp_fn": [
+        1,
+        1,
+        0
+      ],
+      "valid": true
+    },
+    {
+      "id": "P29",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 6312,
+      "cost_usd": 0.0070086,
+      "questions": [
+        "data_ownership"
+      ],
+      "tp_fp_fn": [
+        1,
+        0,
+        0
+      ],
+      "valid": true
+    },
+    {
+      "id": "P30",
+      "version": "v2",
+      "active_config": "gemini_free",
+      "primary_model": "gemini/gemini-3.5-flash-lite",
+      "stamp": {
+        "content": "1f8df97c6a83",
+        "provenance_commit": "7b4cfdd",
+        "inputs": {
+          "kind": "e1e2",
+          "prompts": "66bde0a80b6a",
+          "models": "95fd90af32e4",
+          "labels": "9d2c2ee40d4d",
+          "version": "wp13"
+        }
+      },
+      "status": "ok",
+      "infra_aborted": false,
+      "quality_fail": false,
+      "tokens": 5608,
+      "cost_usd": 0.0058514,
+      "questions": [],
+      "tp_fp_fn": [
+        0,
+        0,
+        1
+      ],
+      "valid": true
+    }
+  ]
+}

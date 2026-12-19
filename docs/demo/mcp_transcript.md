@@ -25,7 +25,7 @@ Creates a spec generation session for an idea through the MCP interface.
 ### Response
 ```json
 {
-  "session_id": "ses_c7c63efae899",
+  "session_id": "ses_9e9fe6773398",
   "status": "queued"
 }
 ```
@@ -48,126 +48,7 @@ for an agent coding task.
 
 ### Response
 ```json
-{
-  "session_id": "ses_0d9ca49a6000",
-  "version": 1,
-  "role": "backend",
-  "task": "Implement habit streak calculation and reminder notifications",
-  "summary": "The personal habit tracker lets users define habits with flexible schedules (daily, weekly, or specific days) and automatically records completions to calculate streaks that respect each habit's schedule. Users can quickly check in, view real\u2011time streak counts, and see a dashboard of all habits with progress indicators. Sensible defaults provide timely reminders and seamless offline persistence, while the UI remains simple and intuitive.",
-  "entities": [
-    "Habit",
-    "Completion",
-    "ReminderSettings"
-  ],
-  "endpoints": [
-    {
-      "path": "/habits",
-      "op_id": "createHabit",
-      "method": "post",
-      "description": "Create a new habit with name and schedule.",
-      "uses_entities": [
-        "Habit"
-      ]
-    },
-    {
-      "path": "/habits/{habitId}",
-      "op_id": "deleteHabit",
-      "method": "delete",
-      "description": "Delete an existing habit.",
-      "uses_entities": [
-        "Habit"
-      ]
-    },
-    {
-      "path": "/dashboard",
-      "op_id": "getDashboard",
-      "method": "get",
-      "description": "Retrieve aggregated dashboard data for all active habits.",
-      "uses_entities": [
-        "Habit",
-        "Completion"
-      ]
-    },
-    {
-      "path": "/habits/{habitId}",
-      "op_id": "getHabit",
-      "method": "get",
-      "description": "Fetch details of a specific habit.",
-      "uses_entities": [
-        "Habit"
-      ]
-    },
-    {
-      "path": "/habits/{habitId}/streak",
-      "op_id": "getHabitStreak",
-      "method": "get",
-      "description": "Get the current streak count for a habit.",
-      "uses_entities": [
-        "Habit",
-        "Completion"
-      ]
-    },
-    {
-      "path": "/users/{userId}/reminders",
-      "op_id": "getReminderSettings",
-      "method": "get",
-      "description": "Retrieve the user's reminder configuration.",
-      "uses_entities": [
-        "ReminderSettings"
-      ]
-    },
-    {
-      "path": "/habits",
-      "op_id": "listHabits",
-      "method": "get",
-      "description": "List all habits belonging to the user.",
-      "uses_entities": [
-        "Habit"
-      ]
-    },
-    {
-      "path": "/sync",
-      "op_id": "syncData",
-      "method": "post",
-      "description": "Synchronize local data with the cloud.",
-      "uses_entities": [
-        "Habit",
-        "Completion",
-        "ReminderSettings"
-      ]
-    },
-    {
-      "path": "/habits/{habitId}",
-      "op_id": "updateHabit",
-      "method": "patch",
-      "description": "Update habit properties such as name or schedule.",
-      "uses_entities": [
-        "Habit"
-      ]
-    },
-    {
-      "path": "/users/{userId}/reminders",
-      "op_id": "updateReminderSettings",
-      "method": "put",
-      "description": "Modify reminder time or mute settings.",
-      "uses_entities": [
-        "ReminderSettings"
-      ]
-    },
-    {
-      "path": "/habits/{habitId}/checkin",
-      "op_id": "checkInHabit",
-      "method": "post",
-      "description": "Record completion for the current period of a habit.",
-      "uses_entities": [
-        "Habit",
-        "Completion"
-      ]
-    }
-  ],
-  "pages": [],
-  "contract_version": 1
-}
+"Error executing tool get_context"
 ```
 
 ---
@@ -184,12 +65,17 @@ Inspects cumulative token savings, cache hits, and passthroughs from the savings
 ### Response
 ```json
 {
-  "requests": 10,
-  "tokens_baseline_est": 1412,
-  "tokens_actual": 2560,
-  "tokens_saved_est": 0,
-  "cache_hits": 2,
-  "passthroughs": 0
+  "requests": 1455,
+  "tokens_baseline_est": 3958,
+  "tokens_actual": 2200,
+  "prompt_tokens_baseline_est": 3958,
+  "prompt_tokens_actual": 2200,
+  "completion_tokens": 5624,
+  "reasoning_tokens": 2706,
+  "excluded_count": 1401,
+  "tokens_saved_est": 1758,
+  "cache_hits": 498,
+  "passthroughs": 208
 }
 ```
 

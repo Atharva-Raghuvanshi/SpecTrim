@@ -148,3 +148,120 @@ def test_permanent_error_without_fallback_raises_gateway_error(
     with pytest.raises(GatewayError, match="bad request"):
         gw.complete("classifier", [{"role": "user", "content": "ping"}])
     assert len(stub.calls) == 1
+
+
+def test_gemini_3_omits_temperature_and_forwards_reasoning_effort(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = GatewayConfig(
+        default=StageModelCfg(
+            model="gemini/gemini-3.5-flash-lite",
+            max_tokens=128,
+            reasoning_effort="low",
+        ),
+        stages={},
+    )
+    stub = Stub(model="gemini/gemini-3.5-flash-lite")
+    install(monkeypatch, stub)
+    gw = LiteLLMGateway(cfg, sleep_fn=lambda s: None, max_retries=1)
+    gw.complete("classifier", [{"role": "user", "content": "ping"}])
+
+    call_kwargs = stub.calls[0]
+    assert "temperature" not in call_kwargs
+    assert call_kwargs["reasoning_effort"] == "low"
+    assert call_kwargs["max_tokens"] == 128
+
+
+def test_gemini_3_omits_explicit_temperature_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = GatewayConfig(
+        default=StageModelCfg(
+            model="gemini/gemini-3.8-flash",
+            temperature=0.2,
+            max_tokens=128,
+            reasoning_effort="low",
+        ),
+        stages={},
+    )
+    stub = Stub(model="gemini/gemini-3.8-flash")
+    install(monkeypatch, stub)
+    gw = LiteLLMGateway(cfg, sleep_fn=lambda s: None, max_retries=1)
+    gw.complete("analyzer", [{"role": "user", "content": "ping"}])
+
+    assert "temperature" not in stub.calls[0]
+    assert stub.calls[0]["reasoning_effort"] == "low"
+
+
+def test_groq_omits_reasoning_effort_when_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    stub = Stub()
+    install(monkeypatch, stub)
+    gw = LiteLLMGateway(make_config(), sleep_fn=lambda s: None, max_retries=1)
+    gw.complete("classifier", [{"role": "user", "content": "ping"}])
+
+    assert "reasoning_effort" not in stub.calls[0]
+    assert stub.calls[0]["temperature"] == 0.1
+
+
+def test_min_interval_pacing_between_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [100.0]
+    sleeps: list[float] = []
+
+    def fake_clock() -> float:
+        return now[0]
+
+    def fake_sleep(s: float) -> None:
+        sleeps.append(s)
+        now[0] += s
+
+    stub = Stub(model="gemini/gemini-3.5-flash-lite")
+    monkeypatch.setattr(litellm, "completion", stub)
+    monkeypatch.setattr(litellm, "completion_cost", lambda **kw: 0.0)
+    gw = LiteLLMGateway(
+        GatewayConfig(
+            default=StageModelCfg(model="gemini/gemini-3.5-flash-lite", reasoning_effort="low"),
+            stages={},
+        ),
+        sleep_fn=fake_sleep,
+        clock_fn=fake_clock,
+        min_interval_s=5.0,
+    )
+    gw.complete("classifier", [{"role": "user", "content": "1"}])
+    now[0] += 1.5  # simulate 1.5s elapsed since first call
+    gw.complete("classifier", [{"role": "user", "content": "2"}])
+
+    assert sleeps == [pytest.approx(3.5)]
+
+
+def test_min_interval_pacing_applies_across_429_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [0.0]
+    sleeps: list[float] = []
+
+    def fake_clock() -> float:
+        return now[0]
+
+    def fake_sleep(s: float) -> None:
+        sleeps.append(s)
+        now[0] += s
+
+    stub = Stub(
+        failures=1,
+        error_factory=lambda i: RateLimitError("429"),
+        model="gemini/gemini-3.5-flash-lite",
+    )
+    monkeypatch.setattr(litellm, "completion", stub)
+    monkeypatch.setattr(litellm, "completion_cost", lambda **kw: 0.0)
+    gw = LiteLLMGateway(
+        GatewayConfig(
+            default=StageModelCfg(model="gemini/gemini-3.5-flash-lite", reasoning_effort="low"),
+            stages={},
+        ),
+        sleep_fn=fake_sleep,
+        clock_fn=fake_clock,
+        max_retries=2,
+        base_delay=0.5,
+        min_interval_s=5.0,
+    )
+    res = gw.complete("classifier", [{"role": "user", "content": "1"}])
+    assert res.text == "pong"
+    assert len(stub.calls) == 2
+    # backoff sleep + remaining pacing sleep to hit 5.0s interval
+    assert sum(sleeps) == pytest.approx(5.0)

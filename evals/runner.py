@@ -23,7 +23,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 
 from app.gateway.base import GatewayRateLimited  # noqa: E402
-from app.gateway.config import load_models_config  # noqa: E402
+from app.gateway.config import load_models_config, resolve_config_name  # noqa: E402
 from app.gateway.litellm_gateway import LiteLLMGateway  # noqa: E402
 from app.pipeline.inmemory import run_pipeline  # noqa: E402
 from app.settings import get_settings  # noqa: E402
@@ -31,7 +31,7 @@ from app.stages.analyzer import run_analyzer  # noqa: E402
 from app.stages.classifier import run_classifier  # noqa: E402
 from app.stages.question_gate import run_question_gate  # noqa: E402
 
-from evals.quota import QuotaTracker  # noqa: E402
+from evals.quota import QuotaTracker, is_daily_limit_error  # noqa: E402
 from evals.stamp import labels_hash, models_hash, prompts_hash, result_stamp, stamp_matches  # noqa: E402
 
 LABELS_FILE = Path(__file__).resolve().parent / "prompts" / "labels.jsonl"
@@ -90,6 +90,13 @@ def main() -> int:
     parser.add_argument("--max-usd", type=float, default=1.0, dest="max_usd")
     parser.add_argument("--max-tokens", type=float, default=200000, dest="max_tokens")
     parser.add_argument("--pace-s", type=float, default=30.0, dest="pace_s")
+    parser.add_argument(
+        "--call-pace-s",
+        type=float,
+        default=0.0,
+        dest="call_pace_s",
+        help="Minimum seconds between individual LLM calls (e.g. 5.0 for Gemini free tier)",
+    )
     parser.add_argument("--output", type=str, default=None, help="Override output json path")
     parser.add_argument("--no-resume", action="store_true", help="Do not resume from existing results file")
     args = parser.parse_args()
@@ -98,10 +105,14 @@ def main() -> int:
     os.environ["PROMPT_VERSION"] = args.version
 
     settings = get_settings()
+    active_config_name = resolve_config_name(settings.models_config, settings.active_config)
+    active_cfg = load_models_config(settings.models_config, settings.active_config)
+    primary_model = active_cfg.for_stage("spec_writer").model
     gateway = LiteLLMGateway(
-        load_models_config(settings.models_config, settings.active_config),
+        active_cfg,
         max_retries=6,
         base_delay=2.0,
+        min_interval_s=args.call_pace_s,
     )
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     quota = QuotaTracker()
@@ -128,7 +139,11 @@ def main() -> int:
             print(f"stamp: kept {kept} completed prompts under current content hash")
             for r in prev.get("per_prompt", []):
                 # Resume completed runs whose stamp matches the current content hashes
-                if not r.get("infra_aborted") and stamp_matches(r.get("stamp"), stamp):
+                # (and same active_config when recorded so profiles never mix).
+                same_profile = (
+                    r.get("active_config") in (None, active_config_name)
+                )
+                if not r.get("infra_aborted") and stamp_matches(r.get("stamp"), stamp) and same_profile:
                     existing_records[r["id"]] = r
         except Exception:
             pass
@@ -137,11 +152,15 @@ def main() -> int:
     est_tokens = len(to_run) * EST_TOKENS_PER_PROMPT
 
     print("====================================================================")
-    print(f"Spec Evaluation Runner [Version: {args.version}]")
+    print(
+        f"Spec Evaluation Runner [Version: {args.version} | "
+        f"Config: {active_config_name} | Model: {primary_model}]"
+    )
     print(
         f"Total target prompts: {len(rows)} | Completed: {len(existing_records)} | To run: {len(to_run)}"
     )
     print(f"Estimated token consumption: ~{est_tokens:,} tokens (max budget: {args.max_tokens:,})")
+    print(f"Pacing: prompt={args.pace_s}s | call={args.call_pace_s}s")
     print(f"Output destination: {out_path}")
     print("====================================================================", flush=True)
 
@@ -160,17 +179,20 @@ def main() -> int:
             print(f"BUDGET ABORT: ${total_cost:.4f} / {int(total_tokens)} tok", file=sys.stderr)
             break
 
-        # Check daily quota (stop cleanly at 85% of 200K TPD)
-        if not quota.check_tpd("groq/openai/gpt-oss-120b", estimated_tokens=EST_TOKENS_PER_PROMPT):
+        # Check daily quota (Groq: 85% of 200K TPD; Gemini free: 90% of ~500 RPD)
+        if not quota.check_tpd(primary_model, estimated_tokens=EST_TOKENS_PER_PROMPT):
             print(f"QUOTA STOP: Daily limit reached before {row['id']}. Resume tomorrow.", file=sys.stderr)
             break
 
         # Check TPM limit and sleep if projected > 80%
-        quota.check_tpm_and_sleep("groq/openai/gpt-oss-120b", estimated_tokens=EST_TOKENS_PER_PROMPT)
+        quota.check_tpm_and_sleep(primary_model, estimated_tokens=EST_TOKENS_PER_PROMPT)
 
         rec: dict[str, Any] = {
             "id": row["id"],
             "version": args.version,
+            "active_config": active_config_name,
+            "primary_model": primary_model,
+            "stamp": stamp,
             "status": "pending",
             "infra_aborted": False,
             "quality_fail": False,
@@ -237,16 +259,23 @@ def main() -> int:
         except Exception as exc:  # noqa: BLE001
             rec["valid"] = False
             rec["error"] = f"{type(exc).__name__}: {exc}"[:250]
+            daily_hit = is_daily_limit_error(exc) or (
+                exc.__cause__ is not None and is_daily_limit_error(exc.__cause__)
+            )
             if is_infra_error(exc):
                 rec["status"] = "infra_aborted"
                 rec["infra_aborted"] = True
                 rec["quality_fail"] = False
+                if daily_hit:
+                    quota.mark_daily_exhausted(primary_model)
                 print(f"{row['id']}: INFRA_ABORTED ({rec['error']})", file=sys.stderr)
             else:
                 rec["status"] = "quality_fail"
                 rec["quality_fail"] = True
                 rec["infra_aborted"] = False
                 print(f"{row['id']}: QUALITY_FAIL ({rec['error']})", file=sys.stderr)
+        else:
+            daily_hit = False
 
         per_prompt.append(rec)
         print(
@@ -256,13 +285,37 @@ def main() -> int:
         )
 
         # Incrementally persist after each prompt
-        _save_report(out_path, per_prompt, total_tokens, total_cost, started)
+        _save_report(
+            out_path,
+            per_prompt,
+            total_tokens,
+            total_cost,
+            started,
+            active_config=active_config_name,
+            primary_model=primary_model,
+        )
+
+        if daily_hit:
+            print(
+                f"QUOTA STOP: Daily limit (429 RPD/TPD) hit on {primary_model} at {row['id']}. "
+                "Progress saved; resume tomorrow.",
+                file=sys.stderr,
+            )
+            break
 
         # Rate-limiting pace sleep between prompts
         if args.pace_s and row != to_run[-1]:
             time.sleep(args.pace_s)
 
-    report = _save_report(out_path, per_prompt, total_tokens, total_cost, started)
+    report = _save_report(
+        out_path,
+        per_prompt,
+        total_tokens,
+        total_cost,
+        started,
+        active_config=active_config_name,
+        primary_model=primary_model,
+    )
     print("\n==================== EVALUATION SUMMARY ====================")
     print(json.dumps({k: v for k, v in report.items() if k != "per_prompt"}, indent=2))
     print(f"Results written to: {out_path}")
@@ -276,6 +329,9 @@ def _save_report(
     total_tokens: float,
     total_cost: float,
     started: float,
+    *,
+    active_config: str | None = None,
+    primary_model: str | None = None,
 ) -> dict[str, Any]:
     # Calculate E1 and E2 metrics
     completed = [r for r in per_prompt if not r.get("infra_aborted")]
@@ -293,6 +349,8 @@ def _save_report(
     validity_rate = valid_count / len(completed) if completed else 0.0
 
     report: dict[str, Any] = {
+        "active_config": active_config,
+        "primary_model": primary_model,
         "ran": len(per_prompt),
         "completed": len(completed),
         "infra_aborted": infra_count,

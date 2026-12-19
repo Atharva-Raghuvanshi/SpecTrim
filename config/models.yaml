@@ -128,3 +128,57 @@ configs:
         model: gemini/gemini-3.8-flash
         temperature: 0.1
         max_tokens: 4096
+  # Free-tier Gemini profile (Rs 0 budget: ~15 RPM / ~500 RPD on flash-lite).
+  # Select with ACTIVE_CONFIG=gemini_free. Routes ALL stages to
+  # gemini/gemini-3.5-flash-lite, omits temperature (Gemini 3.x), and sets
+  # reasoning_effort: low. Never touches gemini-3.8-flash's tight daily cap.
+  gemini_free:
+    default:
+      model: gemini/gemini-3.5-flash-lite
+      max_tokens: 4096
+      reasoning_effort: low
+    stages:
+      analyzer:
+        model: gemini/gemini-3.5-flash-lite
+        max_tokens: 4096
+        reasoning_effort: low
+      classifier:
+        model: gemini/gemini-3.5-flash-lite
+        max_tokens: 1024
+        reasoning_effort: low
+      question_gate:
+        model: gemini/gemini-3.5-flash-lite
+        max_tokens: 1024
+        reasoning_effort: low
+      spec_writer:
+        model: gemini/gemini-3.5-flash-lite
+        max_tokens: 8192
+        reasoning_effort: low
+      decomposer:
+        model: gemini/gemini-3.5-flash-lite
+        max_tokens: 8192
+        reasoning_effort: low
+      contract:
+        model: gemini/gemini-3.5-flash-lite
+        max_tokens: 8192
+        reasoning_effort: low
+      revision:
+        model: gemini/gemini-3.5-flash-lite
+        max_tokens: 8192
+        reasoning_effort: low
+      lint:
+        model: gemini/gemini-3.5-flash-lite
+        max_tokens: 4096
+        reasoning_effort: low
+      speech_spec:
+        model: gemini/gemini-3.5-flash-lite
+        max_tokens: 8192
+        reasoning_effort: low
+      test_cases:
+        model: gemini/gemini-3.5-flash-lite
+        max_tokens: 8192
+        reasoning_effort: low
+      diagrams:
+        model: gemini/gemini-3.5-flash-lite
+        max_tokens: 4096
+        reasoning_effort: low

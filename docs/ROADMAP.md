@@ -51,11 +51,20 @@ docs/AGENT_RULES.md, docs/log.md (last ~30 lines), and this file.
   `POST /ui/api/ask` — Gemini answers grounded in live ui_api metrics with honest fallbacks;
   `GET /ui/api/insights` — cached daily LLM insight (demo mode canned). Bearer-gated +
   rate-limited; test_wp9.py pattern tests.
-- [ ] **WP25 — Complete real-LLM testing with Gemini.** E1 validity, E2 precision/recall, then the
-  blocked E4b full / E5 ablation / E3b multi-file on the gemini profile (resumable, quota-aware,
-  token estimates printed). smoke-real + smoke-docker + test + lint + coverage (≥80%).
-  evals/REPORT.md updated with gemini numbers (honest NOT MEASURED for anything still skipped);
-  README honest-status refresh.
+- [x] **WP25 — Free-tier Gemini Flash-Lite evals, pacing, and honest report (₹0 budget).**
+  Added `gemini_free` profile in `config/models.yaml` (all stages routed to
+  `gemini/gemini-3.5-flash-lite`, `temperature` omitted, `reasoning_effort: low`),
+  Gemini 3.x param handling + `min_interval_s` pacing in `gateway/config.py` +
+  `litellm_gateway.py`, Gemini RPD quota normalization + clean 429 daily stop/resume in
+  `evals/quota.py` + `evals/runner.py`. Live ₹0 free-tier checks passed: `smoke-real`,
+  `POST /speech/lint` (HTTP 200), transcript-to-spec (9/9 stages, 12 BDD tests, diagrams,
+  0 warnings), E1/E2 `n=30` (`e1_e2_gemini_lite.json`: 30/30 valid, P 0.829 / R 0.690,
+  208,983 tokens, 0 aborted), `demo-proxy` (OpenAI + Anthropic, 8 events each), and
+  `demo-mcp` (handshake + `create_spec` 201 + `savings_report` 200; hardcoded
+  `ses_0d9ca49a6000` 404 logged for WP26). Full `E4b`/`E5`/`E3b` matrices kept honestly
+  `NOT MEASURED (free-tier ₹0 scope)` with paid/BYOK CLI commands in `evals/REPORT.md`.
+  Dead `evals/BENCHMARK_STATUS.md` link removed from `README.md`. 213 passed, ruff+mypy clean,
+  coverage 89.40% (≥80%).
 - [ ] **WP26 — Hardening & fix-ups.** `/mcp` route fix (FastAPI proxy to the mcp service or
   corrected Connect snippets) + test; README `evals/BENCHMARK_STATUS.md` link fix; optional:
   p95 latency mitigation via chunked scanning. P10 stays honestly declared not-implemented unless

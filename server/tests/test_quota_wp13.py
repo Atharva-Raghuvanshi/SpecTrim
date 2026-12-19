@@ -142,3 +142,101 @@ def test_headers_are_tpm_only_never_used_for_tpd(tmp_path: Path) -> None:
     })
     # despite the header saying "7927 remaining", the local daily sum rules
     assert t.check_tpd("openai/gpt-oss-20b", 0) is False
+
+
+def test_gemini_free_tier_uses_rpd_cap_not_groq_tpd(tmp_path: Path) -> None:
+    from evals.quota import GEMINI_RPD_THRESHOLD
+
+    t = tracker(tmp_path)
+    # 300K tokens over 100 requests: exceeds Groq 170K TPD, but well under Gemini 450 RPD
+    t.record_usage("gemini/gemini-3.5-flash-lite", 300_000)
+    assert t.check_tpd("gemini/gemini-3.5-flash-lite", 5_000) is True
+    # Reaching Gemini RPD threshold stops cleanly (and gemini/ + bare ID share one counter)
+    assert normalize_key("gemini/gemini-3.5-flash-lite") == "gemini-3.5-flash-lite"
+    d = json.loads((tmp_path / "quota.json").read_text(encoding="utf-8"))
+    d["models"]["gemini-3.5-flash-lite"]["requests_today"] = GEMINI_RPD_THRESHOLD
+    t.data = d
+    t._save()
+    assert t.check_tpd("gemini/gemini-3.5-flash-lite", 1) is False
+
+
+def test_runner_stops_cleanly_on_daily_429_and_saves_progress(tmp_path: Path, monkeypatch) -> None:
+    from app.gateway.base import GatewayRateLimited
+
+    import evals.runner as runner
+
+    out_file = tmp_path / "e1_e2_gemini_lite.json"
+    quota_file = tmp_path / "quota.json"
+    calls = {"n": 0}
+
+    def fake_analyzer(gw, idea):  # type: ignore[no-untyped-def]
+        calls["n"] += 1
+        if calls["n"] >= 2:
+            exc = GatewayRateLimited("rate limited after 7 attempts on gemini/gemini-3.5-flash-lite")
+            exc.__cause__ = RuntimeError("429 Quota exceeded: requests per day (RPD)")
+            raise exc
+        from types import SimpleNamespace
+
+        usage = SimpleNamespace(total_tokens=100)
+        return (
+            SimpleNamespace(),
+            SimpleNamespace(model="gemini/gemini-3.5-flash-lite", usage=usage, cost_usd=0.0),
+        )
+
+    def fake_classifier(gw, analysis):  # type: ignore[no-untyped-def]
+        from types import SimpleNamespace
+
+        usage = SimpleNamespace(total_tokens=50)
+        return (
+            SimpleNamespace(labels=[]),
+            SimpleNamespace(model="gemini/gemini-3.5-flash-lite", usage=usage, cost_usd=0.0),
+        )
+
+    def fake_gate(analysis, labels, max_questions=3):  # type: ignore[no-untyped-def]
+        from types import SimpleNamespace
+
+        return SimpleNamespace(questions=[])
+
+    def fake_pipeline(gw, sid, idea, answers=None, max_questions=3):  # type: ignore[no-untyped-def]
+        from types import SimpleNamespace
+
+        pkg = SimpleNamespace(
+            validation=SimpleNamespace(schema_ok=True, openapi_lint_ok=True, consistency_ok=True, warnings=[])
+        )
+        res = SimpleNamespace(
+            model="gemini/gemini-3.5-flash-lite",
+            usage=SimpleNamespace(total_tokens=200),
+            cost_usd=0.0,
+        )
+        return pkg, SimpleNamespace(results={"spec_writer": res})
+
+    monkeypatch.setenv("ACTIVE_CONFIG", "gemini_free")
+    monkeypatch.setattr(runner, "QuotaTracker", lambda: QuotaTracker(quota_file=quota_file))
+    monkeypatch.setattr(runner, "run_analyzer", fake_analyzer)
+    monkeypatch.setattr(runner, "run_classifier", fake_classifier)
+    monkeypatch.setattr(runner, "run_question_gate", fake_gate)
+    monkeypatch.setattr(runner, "run_pipeline", fake_pipeline)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "runner",
+            "--prompts",
+            "3",
+            "--pace-s",
+            "0",
+            "--call-pace-s",
+            "0",
+            "--output",
+            str(out_file),
+        ],
+    )
+
+    assert runner.main() == 0
+    saved = json.loads(out_file.read_text(encoding="utf-8"))
+    assert saved["active_config"] == "gemini_free"
+    assert saved["primary_model"] == "gemini/gemini-3.5-flash-lite"
+    assert saved["completed"] == 1
+    assert saved["infra_aborted"] == 1
+    assert saved["ran"] == 2  # stopped cleanly after daily 429; did NOT attempt P03
+    assert saved["per_prompt"][0]["stamp"]["content"]

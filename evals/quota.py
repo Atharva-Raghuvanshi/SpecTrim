@@ -20,11 +20,18 @@ from typing import Any
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 DEFAULT_QUOTA_FILE = RESULTS_DIR / "quota.json"
 
-# Per-model limits & thresholds
+# Per-model limits & thresholds (Groq free tier defaults)
 MAX_TPM = 8000
 MAX_TPD = 200000
 TPM_THRESHOLD = int(MAX_TPM * 0.80)  # 6,400 tokens / min
 TPD_THRESHOLD = int(MAX_TPD * 0.85)  # 170,000 tokens / day
+
+# Gemini free-tier limits (flash-lite: ~15 RPM, ~500 RPD, 250K TPM)
+GEMINI_MAX_RPM = 15
+GEMINI_MAX_RPD = 500
+GEMINI_RPD_THRESHOLD = int(GEMINI_MAX_RPD * 0.90)  # 450 requests / day
+GEMINI_MAX_TPM = 250000
+GEMINI_TPM_THRESHOLD = int(GEMINI_MAX_TPM * 0.80)  # 200,000 tokens / min
 
 
 def today_utc() -> str:
@@ -34,11 +41,18 @@ def today_utc() -> str:
 def normalize_key(model: str) -> str:
     """One model = one counter: strip provider prefixes.
 
-    'groq/openai/gpt-oss-20b' and 'openai/gpt-oss-20b' are the same model."""
+    'groq/openai/gpt-oss-20b' and 'openai/gpt-oss-20b' are the same model;
+    'gemini/gemini-3.5-flash-lite' and 'gemini-3.5-flash-lite' are the same model."""
     m = model.strip()
     if m.startswith("groq/"):
         m = m[len("groq/"):]
+    elif m.startswith("gemini/"):
+        m = m[len("gemini/"):]
     return m
+
+
+def _is_gemini_model(key: str) -> bool:
+    return key.startswith("gemini-") or key.startswith("gemini/")
 
 
 def is_daily_limit_error(exc_or_message: object) -> bool:
@@ -143,17 +157,27 @@ class QuotaTracker:
         self._save()
 
     def check_tpd(self, model: str, estimated_tokens: int = 0) -> bool:
-        """Return True if daily token usage is below 85% of 200K TPD.
+        """Return True if daily quota usage is below the provider stop threshold.
 
-        Prefers the provider's x-ratelimit-remaining-tokens header when fresher
-        than the local count. If a daily-limit 429 was seen, the model is
-        exhausted until a successful hourly probe says otherwise."""
+        - Groq models: stops at 85% of 200K TPD (170,000 tokens/day).
+        - Gemini free-tier models: stops at 90% of ~500 RPD (450 requests/day).
+        If a daily-limit 429 was seen, the model is exhausted until reset."""
         key = normalize_key(model)
         if self.is_exhausted(key):
             print(f"model {key} exhausted until reset (429 daily); "
                   f"resume tomorrow or probe hourly", file=sys.stderr)
             return False
         mcfg = self._ensure_model(key)
+        if _is_gemini_model(key):
+            reqs = int(mcfg.get("requests_today", 0))
+            if reqs >= GEMINI_RPD_THRESHOLD:
+                print(
+                    f"gemini free-tier RPD threshold reached ({reqs}/{GEMINI_MAX_RPD}); "
+                    "resume tomorrow",
+                    file=sys.stderr,
+                )
+                return False
+            return True
         # NOTE (WP14): the x-ratelimit-* headers expose the per-MINUTE (TPM)
         # window (8K), NOT the daily window — never use them for TPD tracking.
         # Daily usage is the local sum of recorded calls (merged across keys).
@@ -207,9 +231,11 @@ class QuotaTracker:
         return not self.is_exhausted(key)
 
     def check_tpm_and_sleep(self, model: str, estimated_tokens: int = 0) -> float:
-        """If projected TPM exceeds 80% of 8K (6,400), sleep until window clears."""
+        """If projected TPM exceeds 80% of the provider limit, sleep until window clears."""
+        key = normalize_key(model)
+        tpm_threshold = GEMINI_TPM_THRESHOLD if _is_gemini_model(key) else TPM_THRESHOLD
         now = time.time()
-        window = self._minute_windows[model]
+        window = self._minute_windows[key]
 
         # Evict records older than 60 seconds
         while window and window[0][0] < now - 60.0:
@@ -219,7 +245,7 @@ class QuotaTracker:
         projected = current_window_tokens + estimated_tokens
 
         slept = 0.0
-        if projected > TPM_THRESHOLD and window:
+        if projected > tpm_threshold and window:
             # Sleep until the oldest request in the 60s window rolls off
             oldest_ts = window[0][0]
             sleep_duration = max(0.5, (oldest_ts + 60.0) - now + 0.1)

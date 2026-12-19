@@ -10,6 +10,7 @@ Captures /stats before and after and saves transcript to docs/demo/proxy_proof.m
 from __future__ import annotations
 
 import json
+import os
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -17,16 +18,17 @@ from typing import Any
 import anthropic
 import openai
 
-BASE_URL_OPENAI = "http://127.0.0.1:8001/v1"
-BASE_URL_ANTHROPIC = "http://127.0.0.1:8001"
-MODEL = "groq/openai/gpt-oss-20b"
+API_BASE = os.environ.get("API_BASE", "http://127.0.0.1:8001").rstrip("/")
+BASE_URL_OPENAI = f"{API_BASE}/v1"
+BASE_URL_ANTHROPIC = API_BASE
+MODEL = os.environ.get("DEMO_MODEL", "groq/openai/gpt-oss-20b")
 MODE = "safe"
 
 OUTPUT_DOC = Path(__file__).resolve().parents[2] / "docs" / "demo" / "proxy_proof.md"
 
 
 def get_stats() -> dict[str, Any]:
-    url = "http://127.0.0.1:8001/stats"
+    url = f"{API_BASE}/stats"
     req = urllib.request.Request(url)
     with urllib.request.urlopen(req) as resp:
         return json.loads(resp.read().decode())
@@ -361,8 +363,8 @@ Demonstrates that real tool-using agents work seamlessly through the Query Optim
 simply by changing their `base_url`.
 
 ## Configuration
-- **Proxy Endpoint 1:** `http://127.0.0.1:8001/v1/chat/completions` (OpenAI format)
-- **Proxy Endpoint 2:** `http://127.0.0.1:8001/v1/messages` (Anthropic format)
+- **Proxy Endpoint 1:** `{BASE_URL_OPENAI}/chat/completions` (OpenAI format)
+- **Proxy Endpoint 2:** `{BASE_URL_ANTHROPIC}/messages` (Anthropic format)
 - **Mode:** `{MODE}` (`x-optimizer-mode: {MODE}`)
 - **Model:** `{MODEL}`
 - **Tool Defined:** `calculate(expression: str) -> str`
@@ -429,7 +431,7 @@ client = anthropic.Anthropic(
 ## Verification Summary
 1. Both client SDKs (`openai` and `anthropic`) executed full multi-turn conversational tool workflows
    against their respective proxy endpoints with zero provider SDK changes.
-2. The proxy correctly intercepted, validated, optimized (mode: safe), routed to `groq/openai/gpt-oss-20b`,
+2. The proxy correctly intercepted, validated, optimized (mode: safe), routed to `{MODEL}`,
    and returned valid OpenAI/Anthropic responses.
 3. Every request remained strictly under 8K tokens and the entire run consumed < 3,000 tokens total.
 4. All requests were tracked in real time in the Postgres-backed savings ledger (`/stats`).
