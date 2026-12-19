@@ -1,0 +1,67 @@
+# Completion Roadmap — WP20–WP27
+
+Created: 2026-12-19. Goal: take the project from "WP19 complete" to a fully working, deployed,
+tested product with Gemini as the primary LLM provider, speech-to-spec input, and a zentra-style
+dashboard UI — ending with a free deployment used for a one-time demo video and report.
+
+Protocol: follow docs/AGENT_RULES.md per work package (implement → tests green → ruff+mypy clean →
+docs/log.md entry → commit `WP<n>: <summary>` → STOP). This file's checkboxes are updated as each
+WP lands. Any agent (e.g. Google Antigravity) can resume at the first unchecked box after reading
+docs/AGENT_RULES.md, docs/log.md (last ~30 lines), and this file.
+
+## Baseline (where we start)
+
+- WP1–WP19 complete (see docs/log.md). E1 validity 30/30, E2 P 0.596 / R 0.810 (n=30).
+- NOT MEASURED (Groq free-tier quota): E4b full, E5 ablation, E3b multi-file.
+- Provider: Groq only (`groq/openai/gpt-oss-120b|20b`, `groq/qwen/qwen3.8-27b`) via LiteLLM.
+- UI: purple glassmorphism theme, 4 pages (Overview / Specs / New spec / Connect).
+- Known issues: Connect page advertises `<origin>/mcp` but no `/mcp` route exists on the API;
+  README links to missing `evals/BENCHMARK_STATUS.md`; P10 prose compression declared not implemented.
+
+## Work packages
+
+- [ ] **WP20 — Progress log repair + roadmap baseline.** Restore WP18/WP19 sections in docs/log.md
+  (accidental truncation), re-apply the SUPERSEDED pass-rate DoD correction, backfill missing
+  entries for WP19.5 / WP19.6 / WP19 final fixes / 0096def, create this roadmap file, refresh
+  docs/STATUS.md.
+- [ ] **WP21 — Gemini provider integration.** `gemini_api_key` in settings.py; `GEMINI_API_KEY` in
+  .env.example + docker-compose (api/worker/mcp); `gemini` profile in config/models.yaml
+  (gemini-2.5-flash cheap stages, gemini-2.5-pro builder stages) switchable via ACTIVE_CONFIG;
+  proxy CHEAP/STRONG routing env-overridable with Gemini defaults; FakeGateway suite + isolation
+  test stay green; one manual live smoke (never in CI).
+- [ ] **WP22 — Speech-to-spec backend port** (from github.com/bitmorphic/speech-to-spec, MIT).
+  `server/app/speech/` package: constraint regex heuristics + strict-JSON lint/spec/tests/diagrams
+  prompts adapted to LiteLLM/Gemini JSON mode through the Gateway. `POST /speech/lint` synchronous
+  transcript lint; transcript-mode sessions (`input_type: "transcript"`) whose lint pre-stage feeds
+  the existing question_gate; spec package extended with BDD tests, Mermaid diagrams, build-pack
+  prompts. Migration 006 (sessions.input_type); versioned prompts `prompts/lint/v1.md`;
+  FakeGateway golden-transcript tests.
+- [ ] **WP23 — Speech-to-spec UI.** New spec page transcript tab (paste box, live constraint
+  highlighting, readiness gauge, conflict map), questions flow reuses existing modal, SSE progress;
+  spec viewer sections for BDD tests, Mermaid diagrams (mermaid.js CDN), build-pack copy buttons.
+  Vanilla JS/CSS per existing patterns; ui-smoke tests.
+- [ ] **WP24 — Zentra-style dashboard restyle + AI query bar + insights.** Light clean theme per
+  the provided reference image (big KPI cards, colorful charts, pill nav; dark toggle kept).
+  `POST /ui/api/ask` — Gemini answers grounded in live ui_api metrics with honest fallbacks;
+  `GET /ui/api/insights` — cached daily LLM insight (demo mode canned). Bearer-gated +
+  rate-limited; test_wp9.py pattern tests.
+- [ ] **WP25 — Complete real-LLM testing with Gemini.** E1 validity, E2 precision/recall, then the
+  blocked E4b full / E5 ablation / E3b multi-file on the gemini profile (resumable, quota-aware,
+  token estimates printed). smoke-real + smoke-docker + test + lint + coverage (≥80%).
+  evals/REPORT.md updated with gemini numbers (honest NOT MEASURED for anything still skipped);
+  README honest-status refresh.
+- [ ] **WP26 — Hardening & fix-ups.** `/mcp` route fix (FastAPI proxy to the mcp service or
+  corrected Connect snippets) + test; README `evals/BENCHMARK_STATUS.md` link fix; optional:
+  p95 latency mitigation via chunked scanning. P10 stays honestly declared not-implemented unless
+  trivially completable.
+- [ ] **WP27 — Free deployment + demo video + report.** Render free tier (api+ui, worker, MCP
+  service) + Neon free Postgres; observability stack run locally for the video. Fallbacks:
+  Hugging Face Spaces (Docker) or Oracle Always-Free VM with existing compose. DEPLOY.md free-hosting
+  section; smoke_deploy.sh against the public URL; demo video script + recording; docs/REPORT.md
+  (architecture, measured results, honest status); optional git push + release tag.
+
+## Out of scope (declared)
+
+- Real microphone/STT capture (user chose pasted transcripts; speech-to-spec's original behavior).
+- P10 prose compression (remains declared not-implemented per WP15 scope unless trivial).
+- tree-sitter (WP7, "Not built (per scope)" — unchanged).

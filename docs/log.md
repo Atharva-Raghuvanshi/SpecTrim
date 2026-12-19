@@ -464,7 +464,7 @@ UI_DEMO=1 .venv/Scripts/python -m scripts.seed_demo_traffic   # then open http:/
 | First spec version time | ≤45s | ~40-60s observed in smoke (not precisely benchmarked) — PARTIAL |
 | Coverage pipeline/schemas/storage | ≥80% | **94.84%** |
 | Input tokens per task (balanced vs off) | reduced | **[SUPERSEDED — paired analysis showed +18.1% in paired cells]** apparent −22% from unpaired averages (n=8-15) |
-| Pass rate | within −2pts | **−22pts observed on trivial tasks** (small n) — honest miss, more reps needed |
+| Pass rate | within −2pts | **[SUPERSEDED — paired cells: 33% vs 50%, n=6, not significant]** apparent −22 pts came from unpaired cells |
 | Added proxy latency p95 | <150ms | **110.9-118.9ms** (measured) |
 | Fail-open correctness | 100% | **100%** (injected-failure tests) |
 | Cache correctness | 0 stale serves | **0** (invalidation test suite) |
@@ -757,3 +757,75 @@ KPI cards show "(Ledger, {range})" data source and time window.
 8. Validator evaluation: structural inspection of `validate_internal` and `validate_anthropic_messages` confirmed zero false positives.
 9. Compliant payload handling: standard OpenAI/Anthropic multi-turn, multimodal blocks, and tool call IDs are accepted without violation.
 10. Conclusion: 100% of recorded invalid-original and passthrough events reflect intentional design or valid test fixtures.
+
+## WP19.5 — Specs page eval filter, status filter, failure reasons, and action links (2026-11-16)
+
+**Date:** 2026-11-16 (commit `e831091`; entry backfilled 2026-12-19 — session log was not written at the time)
+**Status:** DONE. Files: `server/app/ui/app.js`, `server/app/ui/index.html`, `server/app/ui_api.py`, `server/tests/test_wp9.py` (+41 test lines).
+
+### What was done
+- Specs page: eval-session filter (checkbox "hide eval") driven by the heuristic `/\bvariant\s*\d+\b|\bv\d+\b|\beval\b|\bbenchmark\b|\bprompt[-_]?\d+\b/i` over idea text and session id (app.js:310-311); status filter; failure reasons column; action links.
+- `/ui/api/sessions` returns per-session `failure_reason` for failed sessions, read from the latest `error` / `state_changed→failed` event (ui_api.py:107-129), with Bearer/api-key redaction (ui_api.py:121-126).
+- Note: eval-origin sessions are detected heuristically by regex — there is no DB flag distinguishing eval sessions.
+
+## WP19.6 — Contrast, responsive overflow, and direct hash navigation fixes (2026-11-16)
+
+**Date:** 2026-11-16 (commit `f474a89`; entry backfilled 2026-12-19)
+**Status:** DONE. Files: `server/app/ui/app.js`, `server/app/ui/styles.css`, `server/tests/test_wp9.py`.
+
+### What was done
+- Contrast fixes and responsive overflow handling in styles.css; direct hash navigation via `showPageFromHash` on load/hashchange.
+
+## WP19 — final fixes: ledger query formatting, README Results split, redaction refactor (2026-11-16)
+
+**Date:** 2026-11-16 (commit `2502dc6`; entry backfilled 2026-12-19)
+**Status:** DONE. Files: README.md, proxy_gateway.py, cache.py, router.py, ui_api.py, conftest.py, test_wp9.py (+59 test lines).
+
+### What was done
+- Mostly formatting/wrap cleanup of long SQL and function signatures (cache.py ledger queries, router.py, proxy_gateway.py raw usage breakdown).
+- README: split "Honest status" into "Results" + "Honest status"; added paired-benchmark links (`evals/REPORT.md`, `evals/BENCHMARK_STATUS.md`).
+- ui_api.py: failure-reason extraction refactored with the same redaction regex.
+- **Open issue introduced:** README references `evals/BENCHMARK_STATUS.md`, which does not exist in the repo (fix scheduled WP26).
+
+## UI: Purple glassmorphism modern AI dashboard design and MCP host binding (2026-11-16)
+
+**Date:** 2026-11-16 (commit `0096def`; entry backfilled 2026-12-19; no WP number was used for this commit)
+**Status:** DONE. Files: `server/app/ui/styles.css` (544 changed lines), `server/app/ui/index.html`, `server/app/mcp_server.py`.
+
+### What was done
+- UI restyled to a purple glassmorphism dark/light theme (CSS variable overhaul in styles.css:1-46) with updated nav in index.html.
+- MCP host binding: `mcp_server.py` main() now honors `MCP_TRANSPORT=streamable-http|sse` and binds `0.0.0.0:8001` for container use; default remains stdio (mcp_server.py:131-137).
+
+## WP20 — Progress log repair + completion roadmap baseline (2026-12-19)
+
+**Date:** 2026-12-19
+**Status:** DONE. Docs-only change (no code paths touched). Baseline test run: see Verify.
+
+### What was done
+1. **Restored `docs/log.md` WP18/WP19 sections** (93 lines) that had been deleted from the working tree (uncommitted, likely OneDrive sync truncation). Restored via `git show HEAD:docs/log.md > docs/log.md`; the sections were recoverable only from git history.
+2. **Re-applied the legitimate working-tree correction** that was mixed into the same uncommitted edit: the DoD "Pass rate" row is now `[SUPERSEDED — paired cells: 33% vs 50%, n=6, not significant]` (the prior text claimed a −22pt honest miss from unpaired cells).
+3. **Backfilled log entries** for four commits that had none: WP19.5 (`e831091`), WP19.6 (`f474a89`), WP19 final fixes (`2502dc6`), and the purple-glassmorphism + MCP host binding commit (`0096def`) — each marked "backfilled".
+4. **Created `docs/ROADMAP.md`** — WP20–WP27 completion roadmap with checkboxes (Gemini integration, speech-to-spec port, zentra-style UI + AI query bar, full Gemini evals, hardening, free deployment + demo video + report) and an explicit out-of-scope list.
+5. **Updated `docs/STATUS.md`** for the completion run.
+
+### Decisions / Assumptions
+- Roadmap approved by the project owner on 2026-12-19: paid Gemini API becomes the primary LLM (via LiteLLM, `GEMINI_API_KEY`); speech-to-spec (bitmorphic, MIT) is ported into the main app with pasted transcripts (no mic capture); UI restyles toward the provided light dashboard reference with an AI query bar; final deployment targets a free host (Render + Neon recommended) for a one-time demo video + report.
+- Per-WP protocol of AGENT_RULES.md unchanged; work continues in WP21.
+
+### Open issues
+- `evals/BENCHMARK_STATUS.md` referenced by README but missing (fix scheduled WP26).
+- Connect page `/mcp` URL mismatch (fix scheduled WP26).
+- E4b full / E5 / E3b still NOT MEASURED (blocked on provider quota; unblocked by WP21/WP25 with Gemini).
+- `.env` holds a plaintext Groq key (gitignored; rotation recommended; never read/printed per AGENT_RULES).
+
+### Verify
+```
+$ grep -c "^## WP18" docs/log.md
+2                                  # both WP18 entries restored
+$ grep -c "SUPERSEDED — paired cells: 33% vs 50%" docs/log.md
+3                                  # DoD row + 2 mentions inside this WP20 entry
+$ grep -c "backfilled" docs/log.md
+6                                  # 4 backfilled entry markers + WP20 references
+$ test -f docs/ROADMAP.md && echo roadmap-present
+roadmap-present
+```
