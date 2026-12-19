@@ -1,0 +1,39 @@
+name: smoke-deploy
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Poll /healthz for live deployment
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            echo "Waiting 45s for Vercel build to start/roll..."
+            sleep 45
+          fi
+          for i in $(seq 1 12); do
+            if curl -fsS https://spectrim1010.vercel.app/healthz >/dev/null 2>&1; then
+              echo "Deployment healthy (attempt $i)"
+              exit 0
+            fi
+            echo "Waiting for /healthz (attempt $i/12)..."
+            sleep 5
+          done
+          echo "Deployment /healthz did not become ready in time" >&2
+          exit 1
+      - name: Run live deployment smoke check
+        run: bash scripts/smoke_deploy.sh https://spectrim1010.vercel.app
+      - name: Upload smoke log artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vercel-smoke-log
+          path: docs/artifacts/vercel_smoke.log

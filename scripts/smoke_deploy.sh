@@ -6,7 +6,7 @@
 #   TEST_KEY=... ./scripts/smoke_deploy.sh   # optional opt-in BYOK verify check
 set -uo pipefail
 
-DEPLOY_URL="${DEPLOY_URL:-https://spectrim1010.vercel.app}"
+DEPLOY_URL="${1:-${DEPLOY_URL:-https://spectrim1010.vercel.app}}"
 DEPLOY_URL="${DEPLOY_URL%/}"
 TEST_KEY="${TEST_KEY:-}"
 LOG_FILE="docs/artifacts/vercel_smoke.log"
