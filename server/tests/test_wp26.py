@@ -295,8 +295,8 @@ def test_wp26_ui_hooks_cache_bust_and_js_syntax(app_client):
     index_html = (UI_DIR / "index.html").read_text(encoding="utf-8")
     app_js = (UI_DIR / "app.js").read_text(encoding="utf-8")
 
-    assert "styles.css?v=wp26" in index_html
-    assert "app.js?v=wp26" in index_html
+    assert "styles.css?v=wp" in index_html
+    assert "app.js?v=wp" in index_html
     for hook in ("byok-btn", "byok-popover", "byok-model", "byok-key-input", "byok-test", "byok-clear"):
         assert hook in index_html
     assert "deterministic · cached" in app_js

@@ -75,11 +75,14 @@ docs/AGENT_RULES.md, docs/log.md (last ~30 lines), and this file.
   WP24 UI fixes (savings residual reconciliation, `deterministic · cached` badge, subtitle/gap spacing,
   sparse non-zero bar rendering + Y=0 clamp, `?v=wp26` + `no-cache`, `/healthz` safe error logging,
   Windows `scripts/run_api_local.py`). P10 stays honestly declared not-implemented.
-- [ ] **WP27 — Free deployment + demo video + report.** Render free tier (api+ui, worker, MCP
-  service) + Neon free Postgres; observability stack run locally for the video. Fallbacks:
-  Hugging Face Spaces (Docker) or Oracle Always-Free VM with existing compose. DEPLOY.md free-hosting
-  section; smoke_deploy.sh against the public URL; demo video script + recording; docs/REPORT.md
-  (architecture, measured results, honest status); optional git push + release tag.
+- [x] **WP27 — Final production polish, live smoke script, demo kit, and final report.**
+  Vercel Hobby + Neon Free Postgres + BYOK (`https://spectrim1010.vercel.app/ui/`): fixed `/mcp`
+  `421 Invalid Host header` via `ALLOWED_HOSTS`/`ALLOWED_ORIGINS` normalization and `VERCEL=1`
+  prod/preview domain auto-inclusion (without unverified `*.vercel.app` globs), audited MCP BYOK
+  forwarding, added `GET /` and `GET /ui` `307 -> /ui/` redirects, polished BYOK UI/copy +
+  empty-traffic footers + `?v=wp27` cache-bust, created `scripts/smoke_deploy.sh` +
+  `docs/demo/DEMO_SCRIPT.md` + `docs/REPORT.md`, and generated `docs/artifacts/{junit,coverage}.xml`
+  (226 passed, 90.10% coverage, ruff + mypy clean).
 
 ## Out of scope (declared)
 

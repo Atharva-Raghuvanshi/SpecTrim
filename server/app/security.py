@@ -124,8 +124,11 @@ def require_bearer(
     request: Request, authorization: str | None = Header(default=None)
 ) -> None:
     settings: Settings = request.app.state.settings
-    if settings.auth_mode == "byok" and request.url.path in ("/v1/chat/completions", "/v1/messages"):
-        return
+    if settings.auth_mode == "byok":
+        if request.url.path in ("/v1/chat/completions", "/v1/messages"):
+            return
+        if (request.headers.get("x-provider-api-key") or "").strip():
+            return
     token = settings.api_bearer_token
     if not token or token == "change-me":
         return  # local dev: auth disabled

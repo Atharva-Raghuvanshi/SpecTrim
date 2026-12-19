@@ -158,7 +158,9 @@ def _deterministic_answer(question: str, facts: dict) -> str:
     )
 
 
-def _deterministic_insight(facts: dict, date_iso: str, demo: bool) -> dict:
+def _deterministic_insight(
+    facts: dict, date_iso: str, demo: bool, *, has_key: bool = False
+) -> dict:
     rng = facts["range"]
     reqs = facts["requests"]
     if demo:
@@ -180,6 +182,11 @@ def _deterministic_insight(facts: dict, date_iso: str, demo: bool) -> dict:
             "note": "Demo mode active (UI_DEMO=1) — canned insight, no LLM called.",
         }
     if reqs == 0:
+        note = (
+            "No proxy traffic yet — deterministic summary."
+            if has_key
+            else "No LLM API key configured — deterministic summary from live ledger metrics."
+        )
         return {
             "date": date_iso,
             "range": rng,
@@ -195,7 +202,7 @@ def _deterministic_insight(facts: dict, date_iso: str, demo: bool) -> dict:
                 "Connect tab has copy-ready OpenAI, Anthropic, and MCP snippets",
                 "Real benchmark numbers remain separate under Measured benchmark",
             ],
-            "note": "No LLM API key configured — deterministic summary from live ledger metrics.",
+            "note": note,
         }
     saved = facts["tokens_saved_est"]
     pct = facts["tokens_saved_pct_est"]
@@ -485,6 +492,11 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
                         "note": "Grounded in live ledger metrics via gateway.",
                     }
             except (GatewayRateLimited, GatewayError, Exception):
+                fb_note = (
+                    "No proxy traffic yet (LLM unavailable) — deterministic summary from live ledger metrics."
+                    if facts["requests"] == 0
+                    else "LLM unavailable — showing deterministic summary from live ledger metrics."
+                )
                 return {
                     "question": body.question,
                     "range": rng,
@@ -492,7 +504,7 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
                     "source": "deterministic_fallback",
                     "answer": _deterministic_answer(body.question, facts),
                     "facts": facts,
-                    "note": "LLM unavailable — showing deterministic summary from live ledger metrics.",
+                    "note": fb_note,
                 }
 
         note = (
@@ -542,8 +554,9 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
             cache[cache_key] = payload
             return payload
 
+        has_key = bool(_llm_key_configured(request) or api_key)
         gateway = getattr(request.app.state, "gateway", None)
-        if gateway is not None and (_llm_key_configured(request) or api_key) and facts["requests"] > 0:
+        if gateway is not None and has_key and facts["requests"] > 0:
             messages = [
                 {
                     "role": "system",
@@ -583,12 +596,12 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
                     cache[cache_key] = payload
                     return payload
             except Exception:
-                fallback = _deterministic_insight(facts, today, demo=False)
+                fallback = _deterministic_insight(facts, today, demo=False, has_key=has_key)
                 fallback["note"] = "LLM unavailable — showing deterministic daily summary."
                 cache[cache_key] = fallback
                 return fallback
 
-        payload = _deterministic_insight(facts, today, demo=False)
+        payload = _deterministic_insight(facts, today, demo=False, has_key=has_key)
         cache[cache_key] = payload
         return payload
 

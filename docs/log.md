@@ -1276,3 +1276,43 @@ TOTAL                                     788     78    90%
 Required test coverage of 80% reached. Total coverage: 90.10%
 220 passed, 2 warnings in 94.69s (0:01:34)
 ```
+
+
+## WP27 — Final production polish, live smoke script, demo kit, and final report (2026-12-20)
+
+**Date:** 2026-12-20
+**Status:** DONE (`226 passed, 0 skipped`, `ruff` + `mypy` clean, coverage `90.10% >= 80%`).
+
+### What was done
+- **`/mcp` 421 Host allowlist fix & BYOK audit (`server/app/mcp_server.py`):**
+  - Verified `mcp.server.transport_security.TransportSecurityMiddleware` only supports exact matches and `:*` port wildcards (not `*.vercel.app` globs).
+  - Added `_normalize_host()`, `_normalize_origin()`, `_expand_host()`, and `_dedupe()` in `build_transport_security()` (strip whitespace/quotes/scheme/trailing `/`, expand bare hosts to `<host>` and `<host>:*`, and auto-include `VERCEL_PROJECT_PRODUCTION_URL` and `VERCEL_URL` when `VERCEL=1`).
+  - Audited all 7 `@mcp.tool()` functions and documented in docstrings and `docs/REPORT.md` that `_headers()`/`_call()` do not forward `x-provider-api-key` (`create_spec` returns `401` when `ALLOW_SERVER_KEY=false`, while deterministic `savings_report` works without a key on `'default'`).
+  - Confirmed `settings.run_migrations_on_startup` gates `apply_migrations(settings.database_url)` in `server/app/main.py`.
+- **Redirects & BYOK UI/copy polish (`server/app/main.py`, `server/app/security.py`, `server/app/ui_api.py`, `server/app/ui/{index.html,app.js}`):**
+  - Added `GET /` and `GET /ui` `307 -> /ui/` (`include_in_schema=False`) before `app.mount(...)`.
+  - Updated `require_bearer()` so `auth_mode="byok"` accepts `x-provider-api-key` without requiring `API_BEARER_TOKEN`.
+  - Fixed `_deterministic_insight()` and `ask_metrics` empty-traffic footers to distinguish `has_key` (`"No proxy traffic yet — deterministic summary."`) from missing key.
+  - Updated `app.js` to hide `#token-row` in `auth_mode === "byok"`, clear stale error banners on BYOK save/verify and successful Overview/Insights/Ask calls, replace `"save a valid Bearer token first"` copy with calm BYOK hints, support `fetch` SSE streaming when a BYOK key is active, and guard `authHint` in `lintErrorMessage` for `test_wp23_ui.py` parity. Bumped `?v=wp27` in `index.html`.
+- **Tests, smoke script, demo kit & docs:**
+  - Added `server/tests/test_wp27.py` (6 tests covering `/mcp` Host normalization + `VERCEL=1`, `307` redirects + `?v=wp27`, BYOK `/ui/api/ask` + `/ui/api/insights` without Bearer token, and JS syntax/UI hooks).
+  - Created `scripts/smoke_deploy.sh` (key-free by default, optional `TEST_KEY`, writes scrubbed `docs/artifacts/vercel_smoke.log`).
+  - Updated `docs/demo/DEMO_SCRIPT.md`, `README.md`, `docs/REPORT.md`, `docs/ROADMAP.md`, and `docs/STATUS.md`.
+
+### Verify
+```
+$ docker compose stop worker
+ Container queryoptimizer-worker-2 Stopped
+ Container queryoptimizer-worker-1 Stopped
+
+$ .venv/Scripts/python.exe -m ruff check --no-cache .
+All checks passed!
+
+$ .venv/Scripts/python.exe -m mypy --no-incremental --cache-dir "C:\Users\Admin\AppData\Local\Temp\mypy_cache_wp27" server/app
+Success: no issues found in 63 source files
+
+$ .venv/Scripts/python.exe -m pytest --junitxml=docs/artifacts/junit.xml --cov=app.pipeline --cov=app.schemas --cov=app.storage --cov=app.diffing --cov=app.validators --cov-report=xml:docs/artifacts/coverage.xml --cov-report=term --cov-fail-under=80
+TOTAL                                     788     78    90%
+Required test coverage of 80% reached. Total coverage: 90.10%
+226 passed, 2 warnings in 144.16s (0:02:24)
+```

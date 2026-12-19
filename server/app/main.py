@@ -13,7 +13,13 @@ if _SERVER_DIR not in sys.path:
     sys.path.insert(0, _SERVER_DIR)
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
+from fastapi.responses import (
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -455,6 +461,15 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
     app.state.insights_cache = {}
     app.include_router(build_proxy_router(app))
     app.include_router(build_ui_router(app))
+
+    @app.get("/", include_in_schema=False)
+    async def root_redirect() -> RedirectResponse:
+        return RedirectResponse(url="/ui/", status_code=307)
+
+    @app.get("/ui", include_in_schema=False)
+    async def ui_redirect() -> RedirectResponse:
+        return RedirectResponse(url="/ui/", status_code=307)
+
     ui_dir = Path(__file__).resolve().parent / "ui"
     if ui_dir.is_dir():
         app.mount("/ui", StaticFiles(directory=str(ui_dir), html=True), name="ui")

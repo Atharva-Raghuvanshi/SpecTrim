@@ -2,10 +2,29 @@
 
 A **spec agent** plus a **token-optimizing proxy/MCP layer** that sits between coding agents (Claude Code, Cursor, custom agents) and LLMs.
 
+- **Live deployment (₹0 BYOK):** [`https://spectrim1010.vercel.app/ui/`](https://spectrim1010.vercel.app/ui/)
+- **Streamable HTTP MCP endpoint:** `https://spectrim1010.vercel.app/mcp`
+
 Two products in one service:
 
 1. **Spec agent (Release A):** turn a one-line idea into a validated spec package — master spec, decomposed sub-specs, and a versioned OpenAPI 3.1 contract — with blocking questions asked only when decisions are genuinely irreversible.
 2. **Token optimizer (Release B/C):** an OpenAI-compatible proxy (`/v1/chat/completions`) that rewrites agent requests through an ordered chain of optimization passes, records real savings, and fails open.
+
+## Live Deployment & ₹0 Self-Hosting (Vercel Hobby + Neon Free)
+
+- **Live UI:** [`https://spectrim1010.vercel.app/ui/`](https://spectrim1010.vercel.app/ui/) (`/` and `/ui` redirect `307` -> `/ui/`).
+- **BYOK privacy:** In `AUTH_MODE=byok` with `ALLOW_SERVER_KEY=false`, zero paid API keys are stored on the server. Your key lives only in browser `sessionStorage` and is sent per request via `x-provider-api-key` (or `Authorization: Bearer` / `x-api-key` on `/v1/*` proxy routes), hashed with HMAC-SHA256 to isolate your `tenant_id`.
+- **Platform limits:** Vercel Hobby enforces a **4.5 MB** request body limit and `maxDuration: 300` (configured in `vercel.json`).
+- **Streamable HTTP MCP:** `https://spectrim1010.vercel.app/mcp` (stateless Streamable HTTP mounted inside FastAPI; deterministic tools like `savings_report` work without a key, while `create_spec` requires a server key or caller-supplied `x-provider-api-key`).
+
+### Self-hosting at ₹0
+1. **Neon Free Postgres (direct migrate):** Run migrations once from your machine against the **direct** (non-pooler) Neon connection string:
+   ```bash
+   DATABASE_URL="postgresql://...neon.tech/neondb?sslmode=require" .venv/Scripts/python -m app.storage.migrate
+   ```
+2. **Vercel Hobby env vars:** Set `DATABASE_URL` (use Neon `-pooler` DSN for runtime), `AUTH_MODE=byok`, `ALLOW_SERVER_KEY=false`, `SERVER_TENANT_SALT=<random-hex>`, `SERVERLESS_PIPELINE=true`, `RUN_MIGRATIONS_ON_STARTUP=false`, `ACTIVE_CONFIG=gemini_free`.
+3. **MCP host allowlist:** Set `ALLOWED_HOSTS` (e.g. `your-app.vercel.app`) and `ALLOWED_ORIGINS` (e.g. `https://your-app.vercel.app`). On Vercel (`VERCEL=1`), `VERCEL_PROJECT_PRODUCTION_URL` and `VERCEL_URL` are also included automatically.
+4. **Verify:** Run `./scripts/smoke_deploy.sh` (`DEPLOY_URL=https://your-app.vercel.app`).
 
 ## Quick start (10 minutes)
 

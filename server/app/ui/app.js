@@ -4,7 +4,7 @@
 
 const $ = (id) => document.getElementById(id);
 const state = {
-  range: "24h", auto: false, mode: "balanced",
+  range: "24h", auto: false, mode: "balanced", authMode: "single",
   sortKey: "time", sortDir: -1, page: 0, specCache: {},
   passthroughOnly: false, lastReqs: null,
 };
@@ -41,6 +41,23 @@ function showError(msg) {
   const el = $("error-banner");
   el.textContent = msg; el.classList.remove("hidden");
   setTimeout(() => el.classList.add("hidden"), 6000);
+}
+function clearError() {
+  const el = $("error-banner");
+  if (el) {
+    el.textContent = "";
+    el.classList.add("hidden");
+  }
+}
+function authHint(action) {
+  if (state.authMode === "byok") {
+    return action === "insights"
+      ? "Add a BYOK key in the header to load daily insights."
+      : "Add a BYOK key in the header (BYOK key button) and retry.";
+  }
+  return action === "insights"
+    ? "Save a Bearer token in the header to load daily insights."
+    : "Unauthorized (401): save a valid Bearer token in the header and retry.";
 }
 function fmtDelta(v) {
   if (v == null) return "";
@@ -456,12 +473,13 @@ async function refreshInsights(rng) {
   if (!badge || !body) return;
   try {
     const ins = await api(`/ui/api/insights?range=${rng}`);
+    clearError();
     renderInsightsCard(ins);
   } catch (e) {
     badge.textContent = "unavailable";
     body.classList.add("muted");
     body.textContent = String(e.message || "").includes("401")
-      ? "Save a Bearer token in the header to load daily insights."
+      ? authHint("insights")
       : "Insight unavailable right now.";
   }
 }
@@ -483,13 +501,14 @@ async function askMetricsAction(question) {
     const body = await resp.json().catch(() => ({}));
     if (!resp.ok) {
       const msg = resp.status === 401
-        ? "Unauthorized (401): save a valid Bearer token first."
+        ? authHint("ask")
         : resp.status === 429
           ? "Rate limit reached (429): please wait a minute."
           : (body.detail || `Ask failed (${resp.status})`);
       box.replaceChildren(domEl("div", { style: "color:var(--danger);font-weight:600" }, msg));
       return;
     }
+    clearError();
     const badge = body.source === "llm" ? "LLM · grounded" : "Deterministic fallback";
     box.replaceChildren(
       domEl("div", { class: "ask-result-head" },
@@ -508,17 +527,23 @@ async function askMetricsAction(question) {
 
 async function loadUiConfig() {
   const link = $("grafana-link");
-  if (!link) return;
+  const tokenRow = $("token-row");
   try {
     const cfg = await api("/ui/api/config");
-    if (cfg && typeof cfg.grafana_url === "string" && /^https?:\/\//.test(cfg.grafana_url)) {
-      link.setAttribute("href", cfg.grafana_url);
-      link.classList.remove("hidden");
-    } else {
-      link.classList.add("hidden");
+    state.authMode = (cfg && cfg.auth_mode) || "single";
+    if (tokenRow) {
+      tokenRow.classList.toggle("hidden", state.authMode === "byok");
+    }
+    if (link) {
+      if (cfg && typeof cfg.grafana_url === "string" && /^https?:\/\//.test(cfg.grafana_url)) {
+        link.setAttribute("href", cfg.grafana_url);
+        link.classList.remove("hidden");
+      } else {
+        link.classList.add("hidden");
+      }
     }
   } catch {
-    link.classList.add("hidden");
+    if (link) link.classList.add("hidden");
   }
 }
 
@@ -543,6 +568,7 @@ async function refreshOverview() {
       api(`/ui/api/requests?range=${rng}&limit=50&offset=${state.page * 50}`),
       api("/ui/api/benchmarks"),
     ]);
+    clearError();
     $("demo-banner").classList.toggle("hidden", !summary.demo);
     window.__ledgerSavedEst = summary.tokens_saved_est;
     state.lastReqs = reqs;
@@ -1099,7 +1125,11 @@ function calculateReadinessClient(lint, answers) {
 }
 
 function lintErrorMessage(status, detail) {
-  if (status === 401) return "Unauthorized (401): save a valid Bearer token in the sidebar and retry.";
+  if (status === 401) {
+    return typeof authHint === "function"
+      ? authHint("lint")
+      : "Unauthorized (401): save a valid Bearer token or BYOK key in the header and retry.";
+  }
   if (status === 422) return detail ? `Invalid transcript (422): ${detail}` : "Invalid transcript (422): check length (80–12,000 characters).";
   if (status === 429) return "Rate limit reached (429): wait a moment and try again.";
   if (status === 502) return detail ? `Lint gateway error (502): ${detail}` : "Lint gateway error (502): upstream model failed.";
@@ -1640,7 +1670,14 @@ function newSpec() {
     method: "POST",
     headers: { "Content-Type": "application/json", "Idempotency-Key": idem, ...headers() },
     body: JSON.stringify({ idea }),
-  }).then((r) => r.json()).then((s) => {
+  }).then(async (r) => {
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      throw new Error(r.status === 401 ? authHint("session") : (body.detail || `HTTP ${r.status}`));
+    }
+    return body;
+  }).then((s) => {
+    clearError();
     $("spec-progress").textContent = "session " + s.id + " (" + s.status + ")";
     listenEvents(s.id);
   }).catch((e) => showError("Create failed: " + e.message));
@@ -1685,32 +1722,72 @@ function loadBlockingQuestions(sid) {
 }
 
 function listenEvents(sid) {
-  if (sse) sse.close();
+  if (sse) { sse.close(); sse = null; }
+  if (window.__sseAbort) { window.__sseAbort.abort(); window.__sseAbort = null; }
   const lastSeqKey = "qo_last_seq_" + sid;
   if (sessionStorage.getItem(lastSeqKey) === null) {
     sessionStorage.setItem(lastSeqKey, "0");
   }
-  sse = new EventSource("/sessions/" + encodeURIComponent(sid) + "/events", {
-    withCredentials: false,
-  });
-  sse.onopen = () => { $("spec-progress").textContent = "streaming events…"; };
-  sse.onmessage = (ev) => {
-    if (ev.lastEventId) sessionStorage.setItem(lastSeqKey, ev.lastEventId);
-    const data = JSON.parse(ev.data);
+  const handleEvent = (evId, rawData) => {
+    if (evId) sessionStorage.setItem(lastSeqKey, evId);
+    const data = JSON.parse(rawData);
     $("spec-progress").textContent =
-      `last event: ${data.type} (seq ${ev.lastEventId})`;
+      `last event: ${data.type} (seq ${evId || "?"})`;
     if (data.type === "state_changed" && data.payload && data.payload.to === "awaiting_user") {
       loadBlockingQuestions(sid);
     }
     if (data.type === "error" || (data.type === "state_changed" && data.payload && data.payload.to === "failed")) {
       $("spec-progress").textContent = "failed: check Specs view for details";
-      sse.close();
+      if (sse) sse.close();
+      if (window.__sseAbort) window.__sseAbort.abort();
     }
     if (data.type === "version_created") {
       $("spec-progress").textContent = "ready: version " + data.payload.version + " created";
-      sse.close();
+      if (sse) sse.close();
+      if (window.__sseAbort) window.__sseAbort.abort();
     }
   };
+  if (sessionStorage.getItem("qo_byok_key")) {
+    const ctrl = new AbortController();
+    window.__sseAbort = ctrl;
+    const hdrs = { ...headers() };
+    const lastId = sessionStorage.getItem(lastSeqKey);
+    if (lastId && lastId !== "0") hdrs["Last-Event-ID"] = lastId;
+    $("spec-progress").textContent = "streaming events…";
+    fetch("/sessions/" + encodeURIComponent(sid) + "/events", { headers: hdrs, signal: ctrl.signal })
+      .then(async (resp) => {
+        if (!resp.ok || !resp.body) throw new Error(`HTTP ${resp.status}`);
+        const reader = resp.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          const frames = buf.split("\n\n");
+          buf = frames.pop() || "";
+          for (const frame of frames) {
+            let evId = "";
+            const dataLines = [];
+            for (const line of frame.split("\n")) {
+              if (line.startsWith("id:")) evId = line.slice(3).trim();
+              else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+            }
+            if (dataLines.length) handleEvent(evId, dataLines.join("\n"));
+          }
+        }
+      })
+      .catch((e) => {
+        if (e && e.name !== "AbortError") $("spec-progress").textContent = "stream closed: " + e.message;
+      });
+    loadBlockingQuestions(sid);
+    return;
+  }
+  sse = new EventSource("/sessions/" + encodeURIComponent(sid) + "/events", {
+    withCredentials: false,
+  });
+  sse.onopen = () => { $("spec-progress").textContent = "streaming events…"; };
+  sse.onmessage = (ev) => handleEvent(ev.lastEventId, ev.data);
   sse.onerror = () => {
     // Last-Event-ID reconnect: EventSource replays from last id automatically
     $("spec-progress").textContent = "reconnecting…";
@@ -1845,6 +1922,7 @@ if (byokSave) {
     if (m) sessionStorage.setItem("qo_byok_model", m);
     else sessionStorage.removeItem("qo_byok_model");
     if ($("byok-key-input")) $("byok-key-input").value = "";
+    clearError();
     syncByokBadge();
     if (byokPop) byokPop.classList.add("hidden");
     refreshOverview();
@@ -1871,6 +1949,7 @@ if (byokTest) {
         sessionStorage.setItem("qo_byok_key", k);
         if (m) sessionStorage.setItem("qo_byok_model", m);
         if ($("byok-key-input")) $("byok-key-input").value = "";
+        clearError();
         syncByokBadge();
         if (st) st.textContent = `Verified (${data.model || "ok"}, tenant ${data.tenant_id || ""}).`;
       } else {

@@ -24,23 +24,64 @@ def set_inprocess_app(app: Any) -> None:
     _inprocess_app = app
 
 
+def _normalize_host(raw: str) -> str:
+    h = raw.strip().strip("\"'").strip()
+    for prefix in ("https://", "http://"):
+        if h.lower().startswith(prefix):
+            h = h[len(prefix):]
+    return h.rstrip("/")
+
+
+def _normalize_origin(raw: str) -> str:
+    return raw.strip().strip("\"'").strip().rstrip("/")
+
+
+def _dedupe(items: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in items:
+        if item and item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def _expand_host(host: str) -> list[str]:
+    if not host:
+        return []
+    if host.endswith(":*") or ":" in host:
+        return [host]
+    return [host, f"{host}:*"]
+
+
 def build_transport_security() -> TransportSecuritySettings:
     hosts_env = os.environ.get("ALLOWED_HOSTS", "").strip()
     origins_env = os.environ.get("ALLOWED_ORIGINS", "").strip()
-    allowed_hosts = (
-        [h.strip() for h in hosts_env.split(",") if h.strip()]
-        if hosts_env
-        else ["localhost:*", "127.0.0.1:*", "testserver", "*.vercel.app"]
-    )
-    allowed_origins = (
-        [o.strip() for o in origins_env.split(",") if o.strip()]
-        if origins_env
-        else ["http://localhost:*", "http://127.0.0.1:*", "https://*.vercel.app"]
-    )
+
+    if hosts_env:
+        allowed_hosts: list[str] = []
+        for entry in hosts_env.split(","):
+            allowed_hosts.extend(_expand_host(_normalize_host(entry)))
+    else:
+        allowed_hosts = ["localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*", "testserver"]
+
+    if origins_env:
+        allowed_origins = [_normalize_origin(o) for o in origins_env.split(",") if _normalize_origin(o)]
+    else:
+        allowed_origins = ["http://localhost:*", "http://127.0.0.1:*"]
+
+    if os.environ.get("VERCEL") == "1":
+        for var in ("VERCEL_PROJECT_PRODUCTION_URL", "VERCEL_URL"):
+            raw = os.environ.get(var, "").strip()
+            host = _normalize_host(raw)
+            if host:
+                allowed_hosts.extend(_expand_host(host))
+                allowed_origins.append(f"https://{host}")
+
     return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
-        allowed_hosts=allowed_hosts,
-        allowed_origins=allowed_origins,
+        allowed_hosts=_dedupe(allowed_hosts),
+        allowed_origins=_dedupe(allowed_origins),
     )
 
 
@@ -88,7 +129,11 @@ async def _call(method: str, path: str, **kwargs: object) -> dict:
 @mcp.tool()
 async def create_spec(idea: str) -> dict:
     """Create a spec session for a product idea; returns session id, status,
-    and any blocking questions to answer."""
+    and any blocking questions to answer.
+
+    Note: calls BYOK-gated POST /sessions without forwarding x-provider-api-key;
+    when ALLOW_SERVER_KEY=false, returns 401 unless a server key is enabled.
+    """
     import uuid
 
     idem = {"Idempotency-Key": f"mcp-{uuid.uuid4()}"}
@@ -113,7 +158,10 @@ async def create_spec(idea: str) -> dict:
 
 @mcp.tool()
 async def answer_questions(session_id: str, answers: list[str]) -> dict:
-    """Answer the blocking questions of a session, in question id order (Q1, Q2, ...)."""
+    """Answer the blocking questions of a session, in question id order (Q1, Q2, ...).
+
+    Operates on the 'default' tenant (no x-provider-api-key forwarded).
+    """
     detail = await _call("GET", f"/sessions/{session_id}/questions")
     qids = [q["id"] for q in detail.get("questions", [])]
     if len(answers) < len(qids):
@@ -124,14 +172,20 @@ async def answer_questions(session_id: str, answers: list[str]) -> dict:
 
 @mcp.tool()
 async def revise_spec(session_id: str, feedback: str, feedback_type: str = "change_request") -> dict:
-    """Request a revision of a ready spec (change_request or failure_report)."""
+    """Request a revision of a ready spec (change_request or failure_report).
+
+    Operates on the 'default' tenant (no x-provider-api-key forwarded).
+    """
     body = {"type": feedback_type, "feedback": feedback}
     return await _call("POST", f"/sessions/{session_id}/revisions", json=body)
 
 
 @mcp.tool()
 async def get_contract(session_id: str, version: int | None = None) -> dict:
-    """Fetch the OpenAPI contract for a session version (latest if omitted)."""
+    """Fetch the OpenAPI contract for a session version (latest if omitted).
+
+    Deterministic read on the 'default' tenant (no x-provider-api-key forwarded).
+    """
     if version is None:
         s = await _call("GET", f"/sessions/{session_id}")
         version = s["current_version"]
@@ -141,7 +195,10 @@ async def get_contract(session_id: str, version: int | None = None) -> dict:
 
 @mcp.tool()
 async def diff_versions(session_id: str, from_version: int, to_version: int) -> dict:
-    """Diff two spec versions; flags breaking changes."""
+    """Diff two spec versions; flags breaking changes.
+
+    Deterministic read on the 'default' tenant (no x-provider-api-key forwarded).
+    """
     return await _call(
         "GET", f"/sessions/{session_id}/diff?from_version={from_version}&to_version={to_version}"
     )
@@ -150,7 +207,10 @@ async def diff_versions(session_id: str, from_version: int, to_version: int) -> 
 @mcp.tool()
 async def get_context(session_id: str, task: str, role: str = "backend") -> dict:
     """Get the relevant spec context for a coding task: the sub-spec for the
-    agent role plus entities and endpoints it touches (FR-45)."""
+    agent role plus entities and endpoints it touches (FR-45).
+
+    Deterministic read on the 'default' tenant (no x-provider-api-key forwarded).
+    """
     s = await _call("GET", f"/sessions/{session_id}")
     version = s.get("current_version")
     if not version:
@@ -174,7 +234,11 @@ async def get_context(session_id: str, task: str, role: str = "backend") -> dict
 
 @mcp.tool()
 async def savings_report() -> dict:
-    """Savings ledger summary: baseline-est vs actual tokens, cache hits, passthroughs (FR-45)."""
+    """Savings ledger summary: baseline-est vs actual tokens, cache hits, passthroughs (FR-45).
+
+    Deterministic read-only tool; works without a caller API key when ALLOW_SERVER_KEY=false
+    (reports 'default' tenant ledger).
+    """
     return await _call("GET", "/stats")
 
 
