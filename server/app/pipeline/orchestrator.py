@@ -45,7 +45,12 @@ from app.storage.repos import (
 from app.validators.consistency import check_consistency
 from app.validators.openapi_lint import lint_openapi
 
-CONFIG_VERSION = "single_model"
+
+def active_config_version() -> str:
+    """Return the active models.yaml profile name (default 'single_model')."""
+    from app.gateway.config import resolve_config_name
+
+    return resolve_config_name()
 
 
 class PipelineContext:
@@ -58,6 +63,9 @@ class PipelineContext:
         self.questions = QuestionsRepo(pool)
         self.events = EventsRepo(pool)
 
+    def config_version(self) -> str:
+        return active_config_version()
+
     def model_for(self, stage_key: str) -> str:
         from app.gateway.config import load_models_config
 
@@ -67,7 +75,7 @@ class PipelineContext:
 def _ih(ctx: PipelineContext, stage_key: str, upstream: dict[str, str], payload: dict | None) -> str:
     prompt_version, _ = render(stage_key)
     model = ctx.model_for(stage_key)
-    return input_hash(stage_key, prompt_version, model, CONFIG_VERSION, upstream, payload)
+    return input_hash(stage_key, prompt_version, model, ctx.config_version(), upstream, payload)
 
 
 async def run_stage(

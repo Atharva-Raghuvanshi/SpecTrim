@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 # Env-overridable so a Gemini (or other provider) deployment retargets the
 # cheap-first cascade without code changes, e.g. ACTIVE_CONFIG=gemini +
-# QO_ROUTER_CHEAP_MODEL=gemini/gemini-2.5-flash.
+# QO_ROUTER_CHEAP_MODEL=gemini/gemini-3.5-flash-lite.
 CHEAP = os.environ.get("QO_ROUTER_CHEAP_MODEL", "groq/openai/gpt-oss-20b")
 STRONG = os.environ.get("QO_ROUTER_STRONG_MODEL", "groq/openai/gpt-oss-120b")
 

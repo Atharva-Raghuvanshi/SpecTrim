@@ -16,6 +16,13 @@ EXPECTED_STAGES = {
     "revision",
 }
 
+SPEECH_STAGES = {
+    "lint",
+    "speech_spec",
+    "test_cases",
+    "diagrams",
+}
+
 
 def test_real_models_yaml_loads_with_all_stages_pinned() -> None:
     cfg = load_models_config(REAL_CONFIG, active="single_model")
@@ -27,11 +34,49 @@ def test_real_models_yaml_loads_with_all_stages_pinned() -> None:
 def test_real_models_yaml_gemini_profile() -> None:
     cfg = load_models_config(REAL_CONFIG, active="gemini")
     assert EXPECTED_STAGES <= set(cfg.stages)
+    assert SPEECH_STAGES <= set(cfg.stages)
     for stage_cfg in cfg.stages.values():
         assert stage_cfg.model.startswith("gemini/")
-    assert cfg.for_stage("classifier").model == "gemini/gemini-2.5-flash"
-    assert cfg.for_stage("spec_writer").model == "gemini/gemini-2.5-pro"
-    assert cfg.default.fallback_model == "gemini/gemini-2.5-flash"
+    assert cfg.default.model == "gemini/gemini-3.8-flash"
+    assert cfg.default.fallback_model == "gemini/gemini-3.5-flash-lite"
+    assert cfg.for_stage("classifier").model == "gemini/gemini-3.5-flash-lite"
+    assert cfg.for_stage("question_gate").model == "gemini/gemini-3.5-flash-lite"
+    assert cfg.for_stage("analyzer").model == "gemini/gemini-3.8-flash"
+    assert cfg.for_stage("spec_writer").model == "gemini/gemini-3.8-flash"
+    assert cfg.for_stage("decomposer").model == "gemini/gemini-3.8-flash"
+    assert cfg.for_stage("contract").model == "gemini/gemini-3.8-flash"
+    assert cfg.for_stage("revision").model == "gemini/gemini-3.8-flash"
+    assert cfg.for_stage("lint").model == "gemini/gemini-3.5-flash-lite"
+    assert cfg.for_stage("speech_spec").model == "gemini/gemini-3.8-flash"
+    assert cfg.for_stage("test_cases").model == "gemini/gemini-3.8-flash"
+    assert cfg.for_stage("diagrams").model == "gemini/gemini-3.8-flash"
+
+
+def test_orchestrator_config_version_tracks_active_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.pipeline.hashing import input_hash
+    from app.pipeline.orchestrator import PipelineContext, _ih, active_config_version
+    from app.pipeline.prompts import render
+
+    monkeypatch.delenv("ACTIVE_CONFIG", raising=False)
+    monkeypatch.setenv("MODELS_CONFIG", str(REAL_CONFIG))
+    ctx = PipelineContext(pool=None, gateway=None)  # type: ignore[arg-type]
+
+    assert active_config_version() == "single_model"
+    assert ctx.config_version() == "single_model"
+    prompt_v, _ = render("classifier")
+    assert _ih(ctx, "classifier", {}, None) == input_hash(
+        "classifier", prompt_v, "groq/openai/gpt-oss-20b", "single_model", {}, None
+    )
+
+    monkeypatch.setenv("ACTIVE_CONFIG", "gemini")
+    assert active_config_version() == "gemini"
+    assert ctx.config_version() == "gemini"
+    assert _ih(ctx, "classifier", {}, None) == input_hash(
+        "classifier", prompt_v, "gemini/gemini-3.5-flash-lite", "gemini", {}, None
+    )
+    assert _ih(ctx, "classifier", {}, None) != input_hash(
+        "classifier", prompt_v, "gemini/gemini-3.5-flash-lite", "single_model", {}, None
+    )
 
 
 def test_for_stage_known_and_unknown() -> None:

@@ -26,9 +26,14 @@ docs/AGENT_RULES.md, docs/log.md (last ~30 lines), and this file.
   docs/STATUS.md.
 - [x] **WP21 — Gemini provider integration.** `gemini_api_key` in settings.py; `GEMINI_API_KEY` in
   .env.example + docker-compose (api/worker/mcp); `gemini` profile in config/models.yaml
-  (gemini-2.5-flash cheap stages, gemini-2.5-pro builder stages) switchable via ACTIVE_CONFIG;
+  (gemini-3.5-flash-lite cheap stages, gemini-3.8-flash builder stages) switchable via ACTIVE_CONFIG;
   proxy CHEAP/STRONG routing env-overridable with Gemini defaults; FakeGateway suite + isolation
   test stay green; one manual live smoke (never in CI).
+- [x] **WP21.1 — Gemini ID update, speech stage pins, and dynamic `CONFIG_VERSION`.** Updated `gemini`
+  profile to `gemini/gemini-3.5-flash-lite` / `gemini/gemini-3.8-flash`, added explicit pins for
+  `lint`, `speech_spec`, `test_cases`, and `diagrams`, and replaced hardcoded
+  `CONFIG_VERSION = "single_model"` in `orchestrator.py` with active-profile resolution via
+  `resolve_config_name()`.
 - [x] **WP22 — Speech-to-spec backend port** (from github.com/bitmorphic/speech-to-spec, MIT).
   `server/app/speech/` package: quote verification & finding validation + strict-JSON lint/spec/tests/diagrams
   prompts adapted to LiteLLM/Gemini JSON mode through the Gateway. `POST /speech/lint` synchronous
@@ -36,8 +41,7 @@ docs/AGENT_RULES.md, docs/log.md (last ~30 lines), and this file.
   the existing question_gate; spec package extended with BDD tests, Mermaid diagrams, build-pack
   prompts. Migration `006_speech.sql` (sessions.input_type); versioned prompts `prompts/lint/v1.md`
   (+ `speech_spec`, `test_cases`, `diagrams`); root `NOTICE`; FakeGateway golden-transcript tests
-  (`server/tests/test_speech.py`). *(Note: WP21.1 pending to update `gemini-2.5-*`, pin the 4 speech
-  stages, and fix `CONFIG_VERSION`.)*
+  (`server/tests/test_speech.py`).
 - [ ] **WP23 — Speech-to-spec UI.** New spec page transcript tab (paste box, live constraint
   highlighting, readiness gauge, conflict map), questions flow reuses existing modal, SSE progress;
   spec viewer sections for BDD tests, Mermaid diagrams (mermaid.js CDN), build-pack copy buttons.

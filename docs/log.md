@@ -921,3 +921,74 @@ TOTAL                            760 348   54%
 FAIL Required test coverage of 80% not reached. Total coverage: 54.21%
 109 passed, 81 skipped, 1 warning in 18.98s   # DB tests skipped (Postgres down)
 ```
+
+## WP21.1 — Gemini model IDs, speech stage pins, and dynamic CONFIG_VERSION (2026-12-19)
+
+**Date:** 2026-12-19
+**Status:** DONE (FakeGateway green, DB tests & ≥80% coverage gate still pending Docker/Postgres up). 110 passed / 81 skipped, ruff + mypy clean; coverage 57.07% (below 80% gate strictly because Postgres/Docker daemon is down so DB tests skip).
+
+### What was done
+- **`config/models.yaml` (`gemini` profile only; `single_model` and `qwen_builder` untouched):**
+  - Replaced `gemini/gemini-2.5-flash` with `gemini/gemini-3.5-flash-lite` for `default.fallback_model`, `classifier`, and `question_gate`, and added explicit stage pin `lint` (`temperature: 0.1`, `max_tokens: 4096`).
+  - Replaced `gemini/gemini-2.5-pro` with `gemini/gemini-3.8-flash` for `default.model`, `analyzer`, `spec_writer`, `decomposer`, `contract`, and `revision`, and added explicit stage pins `speech_spec` (`temperature: 0.2`, `max_tokens: 8192`), `test_cases` (`temperature: 0.2`, `max_tokens: 8192`), and `diagrams` (`temperature: 0.1`, `max_tokens: 4096`).
+  - Left `StageModelCfg` / `LiteLLMGateway` schema minimal — `reasoning_effort` is NOT yet supported (see Decisions / Open issues below for what needs updating before WP25).
+- **`server/app/gateway/config.py`:**
+  - Extracted `_read_models_yaml()` and added `resolve_config_name()` so the active profile name (`arg > ACTIVE_CONFIG env > yaml active`) can be resolved consistently with `load_models_config()`.
+- **`server/app/pipeline/orchestrator.py`:**
+  - Replaced hardcoded `CONFIG_VERSION = "single_model"` with `active_config_version()` (calling `resolve_config_name()`) and `PipelineContext.config_version()`, used by `_ih()`.
+  - Default `single_model` resume hashes remain unchanged (`resolve_config_name()` returns `"single_model"` when `ACTIVE_CONFIG` is unset); switching to `ACTIVE_CONFIG=gemini` now updates both model and `config_version` in stage input hashes.
+- **Stale `gemini-2.5-*` references updated:**
+  - `server/app/optimizer/routing.py:12` (comment: `gemini/gemini-2.5-flash` -> `gemini/gemini-3.5-flash-lite`).
+  - `docs/ROADMAP.md:29` (WP21 summary + new checked WP21.1 item; removed WP22 pending note).
+  - `server/tests/test_gateway_config.py`: updated `test_real_models_yaml_gemini_profile` to assert all 7 core stages + 4 speech stages resolve to the new Gemini IDs, and added `test_orchestrator_config_version_tracks_active_profile` verifying `single_model` default hash stability and `ACTIVE_CONFIG=gemini` hash divergence.
+
+### Decisions / Assumptions (`reasoning_effort` & Gemini 3.x rules — needed before WP25)
+- Audited `server/app/gateway/config.py` (`StageModelCfg`) and `server/app/gateway/litellm_gateway.py` (`LiteLLMGateway._call`):
+  - **Not yet supported:** `StageModelCfg` only has `model`, `temperature`, `max_tokens`, and `fallback_model`. `litellm_gateway.py` does not accept or forward `reasoning_effort` to `litellm.completion(...)`, and has no Gemini 3.x parameter rules.
+  - **Before WP25 live Gemini runs:**
+    1. Add `reasoning_effort: str | None = None` (plus optional validation rejecting `"minimal"` on `gemini-3.8-flash`) to `StageModelCfg` in `server/app/gateway/config.py`.
+    2. Forward `reasoning_effort` conditionally in `LiteLLMGateway._call()` only when set (avoid passing unknown kwargs to Groq/other providers), and decide fallback override behavior (so a fallback model like `gemini-3.5-flash-lite` does not inherit an unsupported setting).
+    3. Review Gemini 3.x `temperature` guidance in LiteLLM (avoid forcing low `temperature` if Gemini 3.x expects default `1.0` with thinking enabled).
+    4. Set explicit `reasoning_effort` values in `config/models.yaml` (`low` on cheap stages, `medium` on builder stages; never `minimal` on `gemini-3.8-flash`).
+
+### Open issues
+- Docker Desktop daemon is still not running locally, so `docker compose stop worker` failed and the 81 DB tests skipped (coverage 57.07% < 80% gate). Re-run `make migrate`, `make test`, and `make coverage` once Docker/Postgres is up.
+- `reasoning_effort` + Gemini 3.x parameter handling deferred until before WP25 (detailed above).
+- Pre-existing WP22 items unchanged (`NOTICE` upstream copyright line/year, harmless `PytestCollectionWarning` on `TestCase`).
+
+### Verify
+```
+$ docker compose stop worker
+failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine; check if the path is correct and if the daemon is running: open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.
+
+$ make test
+110 passed, 81 skipped, 1 warning in 13.63s
+
+$ .venv/Scripts/python.exe -m ruff check --no-cache .
+All checks passed!
+
+$ .venv/Scripts/python.exe -m mypy --no-incremental --cache-dir "C:\Users\Admin\AppData\Local\Temp\mypy_cache_qo" server/app
+Success: no issues found in 63 source files
+
+$ make coverage
+server\app\diffing\diff.py                 46      3    93%
+server\app\pipeline\__init__.py             0      0   100%
+server\app\pipeline\hashing.py             10      0   100%
+server\app\pipeline\inmemory.py            56      0   100%
+server\app\pipeline\orchestrator.py       208    159    24%
+server\app\pipeline\prompts.py             36      8    78%
+server\app\pipeline\states.py              22      0   100%
+server\app\schemas\__init__.py              0      0   100%
+server\app\schemas\envelope.py             49      3    94%
+server\app\schemas\package.py              76      0   100%
+server\app\storage\db.py                   23     12    48%
+server\app\storage\migrate.py              29     21    28%
+server\app\storage\repos.py               169    121    28%
+server\app\validators\__init__.py           0      0   100%
+server\app\validators\consistency.py       31      1    97%
+server\app\validators\openapi_lint.py       9      0   100%
+-----------------------------------------------------------
+TOTAL                                     764    328    57%
+FAIL Required test coverage of 80% not reached. Total coverage: 57.07%
+110 passed, 81 skipped, 1 warning in 19.87s
+```
