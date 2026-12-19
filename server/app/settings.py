@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     lease_renew_seconds: int = 20
     rate_limit_per_min: int = 30
     log_level: str = "INFO"
+    grafana_url: str = ""
 
 
 def get_settings() -> Settings:

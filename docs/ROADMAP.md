@@ -46,7 +46,7 @@ docs/AGENT_RULES.md, docs/log.md (last ~30 lines), and this file.
   highlighting, readiness gauge, conflict map), questions flow reuses existing modal, SSE progress;
   spec viewer sections for BDD tests, Mermaid diagrams (mermaid.js CDN), build-pack copy buttons.
   Vanilla JS/CSS per existing patterns; ui-smoke tests.
-- [ ] **WP24 — Zentra-style dashboard restyle + AI query bar + insights.** Light clean theme per
+- [x] **WP24 — Zentra-style dashboard restyle + AI query bar + insights.** Light clean theme per
   the provided reference image (big KPI cards, colorful charts, pill nav; dark toggle kept).
   `POST /ui/api/ask` — Gemini answers grounded in live ui_api metrics with honest fallbacks;
   `GET /ui/api/insights` — cached daily LLM insight (demo mode canned). Bearer-gated +

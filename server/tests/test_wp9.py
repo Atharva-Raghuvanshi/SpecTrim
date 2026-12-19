@@ -485,3 +485,208 @@ def test_wp23_speech_lint_error_statuses_for_ui(ui_client) -> None:
         ).status_code == 502
     finally:
         ui_client.app.state.settings.api_bearer_token = ""
+
+
+def test_wp24_bento_layout_and_chart_hooks(ui_client) -> None:
+    """WP24: Zentra light Bento layout, pill nav, switch toggle, HTML legends, AI bar."""
+    html = ui_client.get("/ui/").text
+    for hook in (
+        'data-theme="light"',
+        'class="pill-nav"',
+        'class="switch-control"',
+        'id="grafana-link" class="ghost hidden"',
+        'id="overview-subtitle"',
+        'id="ask-form"',
+        'id="ask-input"',
+        'id="ask-result"',
+        'id="funnel-card"',
+        'id="saved-hero-card"',
+        'id="insights-card"',
+        'id="legend-tokens"',
+        'id="legend-cache"',
+        'id="legend-latency"',
+        'id="passthrough-filter-bar"',
+    ):
+        assert hook in html, f"missing HTML hook {hook}"
+
+    styles = ui_client.get("/ui/styles.css").text
+    for needle in (
+        '[data-theme="light"]',
+        '[data-theme="dark"]',
+        ".bento-hero",
+        ".kpi-strip",
+        ".switch-track",
+        ".sparse-bars",
+        ".chart-tooltip",
+        "tabular-nums",
+    ):
+        assert needle in styles, f"missing CSS rule {needle}"
+
+    app_js = ui_client.get("/ui/app.js").text
+    for needle in (
+        "renderFunnel",
+        "renderSavedHero",
+        "renderInsightsCard",
+        "askMetricsAction",
+        "renderSeriesPlot",
+        "renderHtmlLegend",
+        "vector-effect",
+        "non-scaling-stroke",
+        "loadUiConfig",
+        "passthroughOnly",
+        "qo_theme",
+    ):
+        assert needle in app_js, f"missing JS helper {needle}"
+
+    # All new WP24 renderers use safe DOM builders, never innerHTML.
+    wp24_block = app_js[app_js.index("function renderHtmlLegend"):app_js.index("function renderRequests(")]
+    assert "innerHTML" not in wp24_block
+
+
+def test_wp24_ui_config_grafana_gating(ui_client, monkeypatch) -> None:
+    """WP24: /ui/api/config gates Open Grafana link and never leaks secrets."""
+    monkeypatch.delenv("GRAFANA_URL", raising=False)
+    ui_client.app.state.settings.grafana_url = ""
+    ui_client.app.state.settings.api_bearer_token = "super-secret-tok"
+    try:
+        cfg = ui_client.get("/ui/api/config").json()
+        assert cfg["grafana_url"] is None
+        assert "super-secret-tok" not in str(cfg)
+        assert isinstance(cfg["llm_configured"], bool)
+
+        ui_client.app.state.settings.grafana_url = "javascript:alert(1)"
+        assert ui_client.get("/ui/api/config").json()["grafana_url"] is None
+
+        ui_client.app.state.settings.grafana_url = "https://grafana.example.com"
+        assert ui_client.get("/ui/api/config").json()["grafana_url"] == "https://grafana.example.com"
+    finally:
+        ui_client.app.state.settings.grafana_url = ""
+        ui_client.app.state.settings.api_bearer_token = ""
+
+
+def test_wp24_ask_and_insights_auth_rate_and_fallback(ui_client, monkeypatch) -> None:
+    """WP24: /ui/api/ask and /ui/api/insights are bearer-gated, rate-limited, cached, honest."""
+    import json
+    import os
+
+    from app.gateway.base import GatewayError
+    from tests.test_speech import SequenceGateway
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    ui_client.app.state.settings.gemini_api_key = ""
+    ui_client.app.state.settings.groq_api_key = ""
+    ui_client.app.state.settings.api_bearer_token = "wp24-tok"
+    ui_client.app.state.insights_cache = {}
+    hdrs = {"Authorization": "Bearer wp24-tok"}
+
+    try:
+        # Bearer gating
+        assert ui_client.post("/ui/api/ask", json={"question": "status?"}).status_code == 401
+        assert ui_client.get("/ui/api/insights?range=24h").status_code == 401
+
+        # Validation
+        assert ui_client.post(
+            "/ui/api/ask", json={"question": ""}, headers=hdrs
+        ).status_code == 422
+
+        # Honest deterministic fallback when no API key configured
+        ask = ui_client.post(
+            "/ui/api/ask", json={"question": "How are cache hits?", "range": "24h"}, headers=hdrs
+        )
+        assert ask.status_code == 200
+        ab = ask.json()
+        assert ab["source"] == "deterministic_fallback"
+        assert "No LLM API key" in ab["note"]
+        assert "facts" in ab
+
+        # Insights daily cache
+        i1 = ui_client.get("/ui/api/insights?range=24h", headers=hdrs).json()
+        assert i1["source"] == "deterministic_fallback" and i1["cached"] is False
+        i2 = ui_client.get("/ui/api/insights?range=24h", headers=hdrs).json()
+        assert i2["cached"] is True
+
+        # Demo mode canned insight (never calls LLM)
+        os.environ["UI_DEMO"] = "1"
+        try:
+            di = ui_client.get("/ui/api/insights?range=24h", headers=hdrs).json()
+            assert di["demo"] is True and di["source"] == "demo_canned"
+        finally:
+            os.environ.pop("UI_DEMO", None)
+
+        # LLM path via FakeGateway + secret redaction + graceful GatewayError fallback
+        ui_client.app.state.allow_ui_llm = True
+        ui_client.app.state.insights_cache = {}
+        ui_client.app.state.gateway = SequenceGateway([
+            "Saved tokens with key sk-should-be-redacted-999",
+            json.dumps({
+                "title": "Steady optimization",
+                "insight": "P9 cache served repeat prompts cleanly.",
+                "highlights": ["0% regression", "check sk-leak-123"],
+            }),
+            GatewayError("upstream down"),
+        ])
+        llm_ask = ui_client.post(
+            "/ui/api/ask", json={"question": "summary", "range": "24h"}, headers=hdrs
+        ).json()
+        assert llm_ask["source"] == "llm"
+        assert "sk-should-be-redacted-999" not in llm_ask["answer"]
+        assert "[REDACTED]" in llm_ask["answer"]
+
+        # Error fallback
+        ui_client.app.state.gateway = SequenceGateway([GatewayError("down")])
+        fb_ask = ui_client.post(
+            "/ui/api/ask", json={"question": "summary", "range": "24h"}, headers=hdrs
+        ).json()
+        assert fb_ask["source"] == "deterministic_fallback"
+        assert "LLM unavailable" in fb_ask["note"]
+
+        # Rate limiting
+        from app.security import SlidingWindowRateLimiter
+
+        ui_client.app.state.rate_limiter = SlidingWindowRateLimiter(1)
+        assert ui_client.get("/ui/api/insights?range=24h", headers=hdrs).status_code == 200
+        assert ui_client.get("/ui/api/insights?range=24h", headers=hdrs).status_code == 429
+    finally:
+        ui_client.app.state.settings.api_bearer_token = ""
+        ui_client.app.state.allow_ui_llm = False
+        ui_client.app.state.insights_cache = {}
+
+
+def test_wp24_summary_separates_cache_hits_and_passes(ui_client) -> None:
+    """WP24: Summary cleanly separates P9 cache hits from compaction pass savings."""
+    import asyncio
+
+    from app.optimizer.cache import SavingsLedger
+
+    ledger = SavingsLedger(ui_client.app.state.pool)
+
+    async def _run():
+        async with ui_client.app.state.pool.connection() as conn, conn.cursor() as cur:
+            await cur.execute("DELETE FROM proxy_demo_requests")
+        # Row 1: P9 cache hit (baseline 400, actual 0)
+        await ledger.record(
+            "ses_cache", "balanced", "mock-model", True, False,
+            tokens_baseline_est=400, tokens_actual=0, cost_baseline_est=0.0, cost_actual=0.0,
+            latency_ms=5, pass_reports=[],
+            prompt_tokens_actual=0, completion_tokens_actual=0, reasoning_tokens_actual=0,
+            demo=True,
+        )
+        # Row 2: Uncached compaction pass (baseline 1000, actual 700, pass saved 300)
+        await ledger.record(
+            "ses_pass", "balanced", "mock-model", False, False,
+            tokens_baseline_est=1000, tokens_actual=700, cost_baseline_est=0.0, cost_actual=0.0,
+            latency_ms=45,
+            pass_reports=[{"pass": "dedup", "tokens_before_est": 1000, "tokens_after_est": 700}],
+            prompt_tokens_actual=700, completion_tokens_actual=100, reasoning_tokens_actual=0,
+            demo=True,
+        )
+        s = await ledger.summary("24h", demo=True)
+        assert s["cache_hits"] == 1
+        assert s["non_cache_requests"] == 1
+        assert s["cache_hit_baseline_est"] == 400
+        assert s["cache_hit_tokens_saved_est"] == 400
+        assert s["pass_tokens_saved_est"] == 300
+        assert s["tokens_saved_est"] == 700
+
+    asyncio.run(_run())

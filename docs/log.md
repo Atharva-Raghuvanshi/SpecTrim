@@ -1060,3 +1060,76 @@ TOTAL                                     764     83    89%
 Required test coverage of 80% reached. Total coverage: 89.14%
 198 passed, 2 warnings in 61.36s (0:01:01)
 ```
+
+
+## WP24 — Zentra Bento UI restyle, chart/grid fixes, AI query bar, and insights (2026-12-19)
+
+**Date:** 2026-12-19
+**Status:** DONE (automated tests, ruff, mypy, and >=80% coverage gate green with live Postgres; manual browser check pending since CLI has no embedded browser).
+
+### What was done
+- **`server/app/settings.py` & `server/app/main.py`:**
+  - Added `grafana_url: str = ""` (`GRAFANA_URL`) to gate visibility of the `Open Grafana` button in the UI.
+  - Initialized `app.state.insights_cache = {}` per FastAPI app instance.
+- **`server/app/optimizer/cache.py`:**
+  - Extended `SavingsLedger.summary()` with additive breakdown fields separating P9 exact-match cache hits from compaction passes: `cache_hit_baseline_est`, `cache_hit_prompt_actual`, `cache_hit_tokens_saved_est`, `non_cache_requests`, `non_cache_baseline_est`, `non_cache_prompt_actual`, and `pass_tokens_saved_est`.
+- **`server/app/ui_api.py`:**
+  - Added `GET /ui/api/config` returning non-secret UI flags (`grafana_url` validated as `http(s)://` only, `demo`, boolean `llm_configured`).
+  - Added `POST /ui/api/ask` — bearer-gated (`require_bearer`), rate-limited (`ui:<host>`), grounded strictly in live `/ui/api/*` aggregate metrics; returns an honest deterministic non-LLM summary when no API key is configured or on gateway error, with secret redaction on LLM text.
+  - Added `GET /ui/api/insights` — bearer-gated, rate-limited, daily-cached per `(date, range, demo)`; demo mode returns a clearly flagged canned insight (`demo_canned`) with zero LLM calls; non-LLM fallback when no key is configured.
+  - Zero provider SDK imports outside `gateway/` (isolation test passes).
+- **`server/app/ui/index.html` & `server/app/ui/styles.css`:**
+  - Restyled to the **Zentra light Bento** theme (`data-theme="light"` default; dark-mode toggle persists in `sessionStorage` and preserves the original dark purple palette).
+  - Outer stage + crisp rounded white shell, hairline borders, `tabular-nums`, top pill navigation (`Overview`, `Specs`, `New spec`, `Connect`), subtle pill toggle switch replacing the white `#auto-refresh` checkbox, and `#grafana-link` hidden by default unless `GRAFANA_URL` is configured.
+  - Replaced the 7-card wrapping grid (which orphaned a row-2 card) with a balanced Bento layout:
+    - Primary hero card: **Token Optimization Funnel** (`Baseline est.` → `After passes` → `Actual prompt` → `Cached reads`) with explicit split pills separating `P9` cache hits from compaction passes.
+    - Secondary hero card: **Tokens / Cost Saved** with one shared `Estimated Ledger, last <range>` section subtitle (removing repetitive `(LEDGER, LAST 24H)` labels) and soft muted `unpriced` styling when no provider price is reported.
+    - **Daily insight** card beside the two hero cards.
+    - Compact single-row 5-tile strip: `Cache hit rate`, `Requests proxied`, `Passthroughs` (amber + clickable filter into `Recent requests` when `> 0`), `Validity-guard`, and `Added latency p95`.
+- **`server/app/ui/app.js`:**
+  - Added safe-DOM (`domEl` / `textContent` / `replaceChildren`, zero `innerHTML`) renderers for `renderFunnel`, `renderSavedHero`, `renderInsightsCard`, `askMetricsAction`, `loadUiConfig`, `renderHtmlLegend`, `renderSeriesPlot`, `renderPassesBars`, and `renderModeDonut`.
+  - Fixed chart scaling bug: moved legends and interactive tooltips out of `<svg>` into HTML/CSS so text never scales giant with `viewBox`, added crisp HTML Y/X axis ticks, used `vector-effect="non-scaling-stroke"` on dense line plots, and rendered grouped vertical bars for sparse buckets (`pts.length <= 2`) instead of a single diagonal triangle. Primary chart fits above the fold at 1440px.
+  - Preserved all WP9 and WP23 hooks, XSS guards, and zero `innerHTML` in WP23/WP24 renderers.
+- **`server/tests/test_wp9.py`:**
+  - Added `test_wp24_bento_layout_and_chart_hooks`, `test_wp24_ui_config_grafana_gating`, `test_wp24_ask_and_insights_auth_rate_and_fallback`, and `test_wp24_summary_separates_cache_hits_and_passes`.
+
+### Decisions / Assumptions
+- `POST /ui/api/ask` and `GET /ui/api/insights` reuse the existing `"classifier"` gateway stage so all existing `config/models.yaml` profiles work without schema changes.
+- In local dev (`api_bearer_token` unset or `"change-me"`), `require_bearer` permits requests seamlessly; when configured, both endpoints enforce `401`.
+- Kept `test_wp9.py` backward-compatible labels (`Ledger,`, `s.range`, `Total:`, `by_mode`, `#1a56db`, `#58a6ff`, `:visited`, `Prompt tokens saved (estimated)`, `Net increase (estimated)`).
+
+### Open issues
+- **Manual browser check pending** (CLI environment has no embedded browser): visually verify the Zentra light Bento shell, dark toggle, sparse-bucket bars vs dense line chart at 1440px, AI query bar, Insights card, and clickable amber Passthroughs tile against a live server.
+- Worker containers left stopped after pytest (`docker compose stop worker`); restart with `docker compose start worker` when resuming live pipeline runs.
+- Pre-existing warnings unchanged (`PytestCollectionWarning` on `TestCase`, `DeprecationWarning` in `test_crash_resume.py`).
+
+### Verify
+```
+$ docker compose stop worker
+ Container queryoptimizer-worker-2 Stopping
+ Container queryoptimizer-worker-1 Stopping
+ Container queryoptimizer-worker-1 Stopped
+ Container queryoptimizer-worker-2 Stopped
+
+$ node --check "server/app/ui/app.js"
+(exit 0, no output)
+
+$ .venv/Scripts/python.exe -m ruff check --no-cache .
+All checks passed!
+
+$ .venv/Scripts/python.exe -m mypy --no-incremental --cache-dir "C:\Users\Admin\AppData\Local\Temp\mypy_cache_wp24" server/app
+Success: no issues found in 63 source files
+
+$ .venv/Scripts/python.exe -m pytest -q server/tests/test_wp9.py server/tests/test_wp23_ui.py -v
+server\tests\test_wp9.py .........................                       [ 86%]
+server\tests\test_wp23_ui.py ....                                        [100%]
+============================= 29 passed in 15.93s =============================
+
+$ .venv/Scripts/python.exe -m pytest
+================= 202 passed, 2 warnings in 62.03s (0:01:02) ==================
+
+$ .venv/Scripts/python.exe -m pytest -q --cov=app.pipeline --cov=app.schemas --cov=app.storage --cov=app.diffing --cov=app.validators --cov-report=term --cov-fail-under=80
+TOTAL                                     764     83    89%
+Required test coverage of 80% reached. Total coverage: 89.14%
+202 passed, 2 warnings in 60.05s (0:01:00)
+```

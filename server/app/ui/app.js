@@ -6,6 +6,7 @@ const $ = (id) => document.getElementById(id);
 const state = {
   range: "24h", auto: false, mode: "balanced",
   sortKey: "time", sortDir: -1, page: 0, specCache: {},
+  passthroughOnly: false, lastReqs: null,
 };
 
 /* ---------- utilities ---------- */
@@ -140,6 +141,364 @@ function donut(parts, w = 560, h = 180) {
   return svg;
 }
 
+function renderHtmlLegend(el, items) {
+  if (!el) return;
+  el.replaceChildren(...items.map((it) =>
+    domEl("span", { class: "legend-item" },
+      domEl("span", { class: "legend-dot", style: `background:${it.color}` }),
+      it.label,
+    )
+  ));
+}
+
+function fmtCompact(n) {
+  const v = Number(n || 0);
+  if (Math.abs(v) >= 1000000) return (v / 1000000).toFixed(1).replace(/\.0$/, "") + "M";
+  if (Math.abs(v) >= 1000) return (v / 1000).toFixed(1).replace(/\.0$/, "") + "k";
+  return String(Math.round(v));
+}
+
+function shortBucketLabel(iso, range) {
+  if (!iso) return "";
+  if (range === "7d") return iso.slice(5, 10) + " " + iso.slice(11, 13) + "h";
+  return iso.slice(11, 16);
+}
+
+function renderSeriesPlot(container, series, labels, opts = {}) {
+  const heightPx = opts.height || 185;
+  const unit = opts.unit || "";
+  const range = opts.range || state.range;
+  const n = Math.max(...series.map((s) => s.values.length), 0);
+  if (!n) {
+    container.replaceChildren(domEl("div", { class: "muted", style: "padding:48px 0;text-align:center" }, "No data in range."));
+    return;
+  }
+  const rawMax = Math.max(...series.flatMap((s) => s.values), 0);
+  const max = rawMax > 0 ? Math.ceil(rawMax * 1.12) : 1;
+  const mid = max / 2;
+
+  const yAxis = domEl("div", { class: "plot-yaxis" },
+    domEl("span", {}, fmtCompact(max) + unit),
+    domEl("span", {}, fmtCompact(mid) + unit),
+    domEl("span", {}, "0" + unit),
+  );
+
+  const canvas = domEl("div", { class: "plot-canvas", style: `height:${heightPx}px` });
+  const tip = domEl("div", { class: "chart-tooltip hidden" });
+  const showTip = (text, leftPct, topPct) => {
+    tip.textContent = text;
+    tip.style.left = Math.max(12, Math.min(88, leftPct)) + "%";
+    tip.style.top = Math.max(18, topPct) + "%";
+    tip.classList.remove("hidden");
+  };
+  const hideTip = () => tip.classList.add("hidden");
+
+  if (n <= 2) {
+    // Sparse buckets: crisp side-by-side HTML vertical bars instead of a single diagonal triangle
+    const barWrap = domEl("div", { class: "sparse-bars" });
+    for (let i = 0; i < n; i++) {
+      const grp = domEl("div", { class: "sparse-group" });
+      const bLbl = shortBucketLabel(labels[i], range);
+      series.forEach((s) => {
+        const val = Number(s.values[i] || 0);
+        const hPct = Math.max(val > 0 ? 4 : 0, (val / max) * 86);
+        const bar = domEl("div", {
+          class: "sparse-bar",
+          style: `height:${hPct}%;background:${s.color}`,
+          tabindex: "0",
+          "aria-label": `${bLbl} ${s.label}: ${num(val)}${unit}`,
+        }, domEl("span", { class: "sparse-bar-val" }, fmtCompact(val) + unit));
+        const leftPct = ((i + 0.5) / n) * 100;
+        const msg = `${bLbl} · ${s.label}: ${num(val)}${unit}`;
+        bar.addEventListener("mouseenter", () => showTip(msg, leftPct, 100 - hPct));
+        bar.addEventListener("mouseleave", hideTip);
+        bar.addEventListener("focus", () => showTip(msg, leftPct, 100 - hPct));
+        bar.addEventListener("blur", hideTip);
+        grp.appendChild(bar);
+      });
+      barWrap.appendChild(grp);
+    }
+    canvas.appendChild(barWrap);
+  } else {
+    // Dense buckets: non-scaling SVG strokes + HTML hover dots & tooltips (no giant SVG text)
+    const svg = svgEl("svg", { viewBox: "0 0 100 100", preserveAspectRatio: "none", role: "img" });
+    series.forEach((s) => {
+      const coords = s.values.map((v, i) => {
+        const x = (i / Math.max(n - 1, 1)) * 100;
+        const y = 100 - (Number(v || 0) / max) * 100;
+        return [x, y];
+      });
+      if (s.area) {
+        const ptsStr = coords.map((c) => `${c[0].toFixed(2)},${c[1].toFixed(2)}`).join(" ");
+        svg.appendChild(svgEl("polygon", {
+          points: `0,100 ${ptsStr} 100,100`,
+          fill: s.color, opacity: 0.12, stroke: "none",
+        }));
+      }
+      svg.appendChild(svgEl("polyline", {
+        points: coords.map((c) => `${c[0].toFixed(2)},${c[1].toFixed(2)}`).join(" "),
+        fill: "none", stroke: s.color, "stroke-width": 2,
+        "vector-effect": "non-scaling-stroke", "stroke-linejoin": "round",
+      }));
+    });
+    canvas.appendChild(svg);
+    const maxDots = 36;
+    const step = Math.max(1, Math.ceil(n / maxDots));
+    for (let i = 0; i < n; i += step) {
+      const xPct = (i / Math.max(n - 1, 1)) * 100;
+      const bLbl = shortBucketLabel(labels[i], range);
+      series.forEach((s) => {
+        const val = Number(s.values[i] || 0);
+        const yPct = 100 - (val / max) * 100;
+        const dot = domEl("button", {
+          type: "button",
+          class: "plot-dot",
+          style: `left:${xPct}%;top:${yPct}%;background:${s.color}`,
+          "aria-label": `${bLbl} ${s.label}: ${num(val)}${unit}`,
+        });
+        const msg = `${bLbl} · ${s.label}: ${num(val)}${unit}`;
+        dot.addEventListener("mouseenter", () => showTip(msg, xPct, yPct));
+        dot.addEventListener("mouseleave", hideTip);
+        dot.addEventListener("focus", () => showTip(msg, xPct, yPct));
+        dot.addEventListener("blur", hideTip);
+        canvas.appendChild(dot);
+      });
+    }
+  }
+  canvas.appendChild(tip);
+
+  const tickIndices = n <= 3 ? [...Array(n).keys()] : [0, Math.floor((n - 1) / 2), n - 1];
+  const xAxis = domEl("div", { class: "plot-xaxis" },
+    ...tickIndices.map((idx) => domEl("span", {}, shortBucketLabel(labels[idx], range))),
+  );
+  container.replaceChildren(domEl("div", { class: "plot-shell" }, yAxis, domEl("div", { class: "plot-area" }, canvas, xAxis)));
+}
+
+function renderPassesBars(container, passesList) {
+  if (!passesList || !passesList.length) {
+    container.replaceChildren(domEl("div", { class: "muted", style: "padding:32px 0;text-align:center" }, "No compaction passes recorded in range."));
+    return;
+  }
+  const max = Math.max(...passesList.map((p) => Number(p.tokens_saved_est || 0)), 1);
+  const colors = ["var(--series-a)", "var(--series-b)", "var(--series-c)", "var(--accent)"];
+  const wrap = domEl("div", { class: "hbar-list" });
+  passesList.forEach((p, i) => {
+    const val = Number(p.tokens_saved_est || 0);
+    const pct = Math.max(val > 0 ? 3 : 0, (val / max) * 100);
+    wrap.appendChild(domEl("div", { class: "hbar-row", title: `${p.uses || 0} uses` },
+      domEl("span", { class: "hbar-lbl" }, p.pass || "unknown"),
+      domEl("div", { class: "hbar-track" },
+        domEl("div", { class: "hbar-fill", style: `width:${pct}%;background:${colors[i % colors.length]}` }),
+      ),
+      domEl("span", { class: "hbar-val" }, num(val)),
+    ));
+  });
+  container.replaceChildren(wrap);
+}
+
+function renderModeDonut(container, parts, totalReqs) {
+  const colors = ["var(--series-a)", "var(--series-b)", "var(--series-c)", "var(--series-d)"];
+  const sum = parts.reduce((a, p) => a + p.value, 0);
+  const total = totalReqs != null ? totalReqs : sum;
+  const svg = svgEl("svg", { viewBox: "0 0 120 120", role: "img", "aria-label": `Requests by mode total ${total}` });
+  const cx = 60, cy = 60, r = 46;
+  if (!sum) {
+    svg.appendChild(svgEl("circle", { cx, cy, r, fill: "none", stroke: "var(--line-strong)", "stroke-width": 16 }));
+  } else {
+    const circ = 2 * Math.PI * r;
+    let offset = 0;
+    parts.forEach((p, i) => {
+      const len = (p.value / sum) * circ;
+      svg.appendChild(svgEl("circle", {
+        cx, cy, r, fill: "none",
+        stroke: colors[i % colors.length], "stroke-width": 16,
+        "stroke-dasharray": `${len} ${circ - len}`,
+        "stroke-dashoffset": -offset,
+        transform: `rotate(-90 ${cx} ${cy})`,
+      }));
+      offset += len;
+    });
+  }
+  const legend = domEl("div", { class: "donut-legend" });
+  if (!parts.length) {
+    legend.appendChild(domEl("div", { class: "muted" }, "No requests in range."));
+  } else {
+    parts.forEach((p, i) => {
+      legend.appendChild(domEl("div", { class: "donut-legend-row" },
+        domEl("span", { class: "legend-dot", style: `background:${colors[i % colors.length]}` }),
+        domEl("span", {}, p.label),
+        domEl("span", { class: "donut-legend-val" }, num(p.value)),
+      ));
+    });
+  }
+  const totRow = domEl("div", { class: "donut-legend-row", style: "border-top:1px solid var(--line);padding-top:5px;color:var(--muted)" },
+    domEl("span", {}, `Total: ${num(total)}`),
+  );
+  legend.appendChild(totRow);
+  container.replaceChildren(domEl("div", { class: "donut-wrap" }, svg, legend));
+}
+
+function renderFunnel(s) {
+  const el = $("funnel-body");
+  if (!el) return;
+  const base = Number(s.prompt_tokens_baseline_est || 0);
+  const passSaved = Number(s.pass_tokens_saved_est || 0);
+  const actual = Number(s.prompt_tokens_actual || 0);
+  const cacheHits = Number(s.cache_hits || 0);
+  const cacheBase = Number(s.cache_hit_baseline_est || 0);
+  const cacheSaved = Number(s.cache_hit_tokens_saved_est || 0);
+  const afterPasses = Math.max(0, base - passSaved);
+  const scaleMax = Math.max(base, actual, afterPasses, cacheBase, 1);
+
+  const mkRow = (label, value, cls, tip) =>
+    domEl("div", { class: "funnel-row", title: tip || "" },
+      domEl("span", { class: "funnel-lbl" }, label),
+      domEl("div", { class: "funnel-track" },
+        domEl("div", { class: `funnel-fill ${cls}`, style: `width:${value > 0 ? Math.max(3, (value / scaleMax) * 100) : 0}%` }),
+      ),
+      domEl("span", { class: "funnel-val" }, num(value)),
+    );
+
+  const split = domEl("div", { class: "funnel-split" },
+    domEl("span", { class: "split-pill cache", title: "P9 exact-match response cache hits are tracked separately from prompt compaction passes." },
+      `P9 cache: ${num(cacheHits)} hit${cacheHits === 1 ? "" : "s"} (${num(cacheSaved)} est saved)`),
+    domEl("span", { class: "split-pill passes", title: "Estimated prompt token reductions from active compaction passes." },
+      `Passes: ${num(passSaved)} est saved`),
+  );
+  el.replaceChildren(
+    mkRow("Baseline est.", base, "base", "baseline is an estimate from chars/4 of the original prompt"),
+    mkRow("After passes", afterPasses, "passes", "Baseline estimate minus compaction pass reductions"),
+    mkRow("Actual prompt", actual, "actual", "Actual prompt tokens reported by the provider"),
+    mkRow("Cached reads", cacheBase, "cache", "Baseline-estimated prompt tokens served by P9 exact cache"),
+    split,
+  );
+}
+
+function renderSavedHero(s) {
+  const lblEl = $("saved-hero-label");
+  const bodyEl = $("saved-hero-body");
+  if (!lblEl || !bodyEl) return;
+  const sv = Number(s.tokens_saved_est || 0);
+  const neg = sv < 0;
+  const label = neg ? "Net increase (estimated)" : "Prompt tokens saved (estimated)";
+  const pctStr = Math.abs(s.tokens_saved_pct_est || 0) + "%";
+  const val = neg ? num(-sv) + ` (+${pctStr} increase)` : num(sv) + ` (${pctStr})`;
+  lblEl.textContent = label;
+  lblEl.title = "baseline is an estimate from chars/4 of the original prompt";
+
+  const metaParts = `${num(s.completion_tokens || 0)} completion · ${num(s.reasoning_tokens || 0)} reasoning`;
+  const exclNode = s.excluded_count
+    ? domEl("span", { class: "tag" }, `${num(s.excluded_count)} unmeasured older rows excluded`)
+    : null;
+
+  const isUnpriced = s.cost_saved_usd == null;
+  const costRow = domEl("div", { class: "cost-row" },
+    domEl("span", { class: "muted" }, isUnpriced ? "Cost saved (provider did not report a price)" : "Estimated cost saved"),
+    domEl("span", { class: isUnpriced ? "cost-val soft" : "cost-val" },
+      isUnpriced ? "unpriced" : "$" + Number(s.cost_saved_usd).toFixed(4)),
+  );
+  bodyEl.replaceChildren(
+    domEl("div", { class: `saved-big ${neg ? "neg" : (sv > 0 ? "pos" : "")}`, title: "baseline is an estimate from chars/4 of the original prompt" }, val),
+    domEl("div", { class: "saved-meta" }, metaParts, exclNode),
+    costRow,
+  );
+}
+
+function renderInsightsCard(ins) {
+  const badge = $("insights-badge");
+  const body = $("insights-body");
+  if (!badge || !body) return;
+  const sourceLabel = {
+    demo_canned: "demo · canned",
+    llm: ins.cached ? "LLM · cached" : "LLM",
+    deterministic_fallback: ins.cached ? "live · cached" : "live summary",
+  }[ins.source] || "summary";
+  badge.textContent = sourceLabel;
+
+  const list = Array.isArray(ins.highlights) && ins.highlights.length
+    ? domEl("ul", { class: "insight-list" }, ins.highlights.map((h) => domEl("li", {}, h)))
+    : null;
+  body.classList.remove("muted");
+  body.replaceChildren(
+    domEl("div", { class: "insight-title" }, ins.title || "Daily insight"),
+    domEl("p", { class: "insight-text" }, ins.insight || ""),
+    list,
+    domEl("div", { class: "insight-note" }, `${ins.date || ""} · ${ins.note || ""}`.trim()),
+  );
+}
+
+async function refreshInsights(rng) {
+  const badge = $("insights-badge");
+  const body = $("insights-body");
+  if (!badge || !body) return;
+  try {
+    const ins = await api(`/ui/api/insights?range=${rng}`);
+    renderInsightsCard(ins);
+  } catch (e) {
+    badge.textContent = "unavailable";
+    body.classList.add("muted");
+    body.textContent = String(e.message || "").includes("401")
+      ? "Save a Bearer token in the header to load daily insights."
+      : "Insight unavailable right now.";
+  }
+}
+
+async function askMetricsAction(question) {
+  const q = String(question || "").trim();
+  const box = $("ask-result");
+  const btn = $("ask-submit");
+  if (!q || !box) return;
+  box.classList.remove("hidden");
+  box.replaceChildren(domEl("div", { class: "muted" }, "Analyzing live metrics…"));
+  if (btn) btn.disabled = true;
+  try {
+    const resp = await fetch("/ui/api/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers() },
+      body: JSON.stringify({ question: q, range: state.range }),
+    });
+    const body = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const msg = resp.status === 401
+        ? "Unauthorized (401): save a valid Bearer token first."
+        : resp.status === 429
+          ? "Rate limit reached (429): please wait a minute."
+          : (body.detail || `Ask failed (${resp.status})`);
+      box.replaceChildren(domEl("div", { style: "color:var(--danger);font-weight:600" }, msg));
+      return;
+    }
+    const badge = body.source === "llm" ? "LLM · grounded" : "Deterministic fallback";
+    box.replaceChildren(
+      domEl("div", { class: "ask-result-head" },
+        domEl("strong", {}, q),
+        domEl("span", { class: "tag" }, badge),
+      ),
+      domEl("p", {}, body.answer || ""),
+      domEl("div", { class: "ask-note" }, body.note || ""),
+    );
+  } catch (e) {
+    box.replaceChildren(domEl("div", { style: "color:var(--danger)" }, "Ask failed: " + (e.message || "network error")));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function loadUiConfig() {
+  const link = $("grafana-link");
+  if (!link) return;
+  try {
+    const cfg = await api("/ui/api/config");
+    if (cfg && typeof cfg.grafana_url === "string" && /^https?:\/\//.test(cfg.grafana_url)) {
+      link.setAttribute("href", cfg.grafana_url);
+      link.classList.remove("hidden");
+    } else {
+      link.classList.add("hidden");
+    }
+  } catch {
+    link.classList.add("hidden");
+  }
+}
+
 /* ---------- pages ---------- */
 function showPage(name) {
   document.querySelectorAll(".page").forEach((p) => p.classList.add("hidden"));
@@ -163,10 +522,16 @@ async function refreshOverview() {
     ]);
     $("demo-banner").classList.toggle("hidden", !summary.demo);
     window.__ledgerSavedEst = summary.tokens_saved_est;
+    state.lastReqs = reqs;
+    const sub = $("overview-subtitle");
+    if (sub) sub.textContent = `Estimated Ledger, last ${summary.range}`;
+    renderFunnel(summary);
+    renderSavedHero(summary);
     renderKpis(summary);
     renderCharts(series, passes, reqs, summary);
     renderRequests(reqs);
     renderBench(bench);
+    refreshInsights(rng);
     const empty = summary.requests === 0;
     $("empty-state").classList.toggle("hidden", !empty);
     if (empty) renderConnect();
@@ -175,74 +540,120 @@ async function refreshOverview() {
 
 function renderKpis(s) {
   const win = " (Ledger, last " + s.range + ")";
-  const kpis = [
-    (() => {
-      const sv = s.tokens_saved_est;
-      const neg = sv < 0;
-      const label = (neg ? "Net increase (estimated)" : "Prompt tokens saved (estimated)") + win;
-      const pctStr = Math.abs(s.tokens_saved_pct_est || 0) + "%";
-      const val = neg ? num(-sv) + ` (+${pctStr} increase)` : num(sv) + ` (${pctStr})`;
-      const tip = "baseline is an estimate from chars/4 of the original prompt";
-      let d = `${num(s.completion_tokens || 0)} completion · ${num(s.reasoning_tokens || 0)} reasoning`;
-      if (s.excluded_count) {
-        d += ` (${num(s.excluded_count)} unmeasured older rows excluded)`;
-      }
-      return { l: label, v: val, d, tip };
-    })(),
-    { l: "Cost saved" + win, v: s.cost_saved_usd == null ? "unpriced" : "$" + s.cost_saved_usd.toFixed(4),
-      d: "provider did not report a price" },
-    { l: "Cache hit rate" + win, v: s.cache_hit_rate + "%" },
-    { l: "Requests proxied" + win, v: num(s.requests) },
-    { l: "Passthrough" + win, v: num(s.passthroughs) },
-    { l: "Validity-guard" + win, v: num(s.invalid_after_pass_events) + " / " + num(s.invalid_original_events),
-      d: "reverted passes / invalid originals" },
-    { l: "Added latency p95" + win, v: s.latency_p95_ms + " ms" },
+  const ptCount = Number(s.passthroughs || 0);
+  const tiles = [
+    domEl("div", { class: "kpi-tile", title: "Cache hit rate" + win },
+      domEl("div", { class: "l" }, "Cache hit rate"),
+      domEl("div", { class: "v" }, `${s.cache_hit_rate}%`),
+      domEl("div", { class: "d" }, `${num(s.cache_hits || 0)} / ${num(s.requests || 0)} hits`),
+    ),
+    domEl("div", { class: "kpi-tile", title: "Requests proxied" + win },
+      domEl("div", { class: "l" }, "Requests proxied"),
+      domEl("div", { class: "v" }, num(s.requests)),
+      domEl("div", { class: "d" }, `${num(s.non_cache_requests ?? Math.max(0, (s.requests || 0) - (s.cache_hits || 0)))} uncached`),
+    ),
   ];
-  $("kpis").innerHTML = kpis.map((k) =>
-    `<div class="kpi" title="${escapeHtml(k.tip || "")}"><div class="l">${escapeHtml(k.l)}</div>` +
-    `<div class="v">${escapeHtml(String(k.v))}</div><div class="d">${escapeHtml(String(k.d || ""))}</div></div>`
-  ).join("");
+  if (ptCount > 0) {
+    const ptBtn = domEl("button", {
+      type: "button",
+      class: "kpi-tile amber",
+      id: "passthrough-kpi-btn",
+      title: "Click to filter Recent requests to passthrough rows",
+    },
+      domEl("div", { class: "l" }, "Passthroughs"),
+      domEl("div", { class: "v" }, num(ptCount)),
+      domEl("div", { class: "d" }, "Click to filter rows"),
+    );
+    ptBtn.addEventListener("click", () => {
+      state.passthroughOnly = true;
+      if (state.lastReqs) renderRequests(state.lastReqs);
+      const rc = $("requests-card");
+      if (rc && typeof rc.scrollIntoView === "function") rc.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    tiles.push(ptBtn);
+  } else {
+    tiles.push(domEl("div", { class: "kpi-tile", title: "Passthroughs" + win },
+      domEl("div", { class: "l" }, "Passthroughs"),
+      domEl("div", { class: "v" }, "0"),
+      domEl("div", { class: "d" }, "All optimized"),
+    ));
+  }
+  tiles.push(
+    domEl("div", { class: "kpi-tile", title: "reverted passes / invalid originals" + win },
+      domEl("div", { class: "l" }, "Validity-guard"),
+      domEl("div", { class: "v" }, `${num(s.invalid_after_pass_events)} / ${num(s.invalid_original_events)}`),
+      domEl("div", { class: "d" }, "reverted / invalid"),
+    ),
+    domEl("div", { class: "kpi-tile", title: "Added latency p95" + win },
+      domEl("div", { class: "l" }, "Added latency p95"),
+      domEl("div", { class: "v" }, `${s.latency_p95_ms} ms`),
+      domEl("div", { class: "d" }, "proxy overhead"),
+    ),
+  );
+  $("kpis").replaceChildren(...tiles);
 }
 
 function renderCharts(series, passes, reqs, summary) {
   const pts = series.points || [];
+  const labels = pts.map((p) => p.bucket || "");
   const base = pts.map((p) => p.prompt_tokens_baseline_est ?? p.tokens_baseline_est);
   const act = pts.map((p) => p.prompt_tokens_actual ?? p.tokens_actual);
-  $("chart-tokens").replaceChildren(
-    lineChart([
-      { label: "baseline-est (prompt)", values: base, area: true },
-      { label: "actual (prompt)", values: act },
-    ], 560, 180));
+  renderHtmlLegend($("legend-tokens"), [
+    { label: "baseline-est (prompt)", color: "var(--series-a)" },
+    { label: "actual (prompt)", color: "var(--series-b)" },
+  ]);
+  renderSeriesPlot($("chart-tokens"), [
+    { label: "baseline-est (prompt)", values: base, color: "var(--series-a)", area: true },
+    { label: "actual (prompt)", values: act, color: "var(--series-b)" },
+  ], labels, { height: 195, range: summary && summary.range });
   $("fb-tokens").textContent = pts.length
-    ? "Fallback table: " + pts.map((p) => `${p.bucket.slice(11, 16)} b=${p.prompt_tokens_baseline_est ?? p.tokens_baseline_est} a=${p.prompt_tokens_actual ?? p.tokens_actual}`).join("; ")
+    ? "Fallback: " + pts.map((p) => `${shortBucketLabel(p.bucket, summary?.range)} b=${p.prompt_tokens_baseline_est ?? p.tokens_baseline_est} a=${p.prompt_tokens_actual ?? p.tokens_actual}`).join("; ")
     : "No data in range.";
-  $("chart-passes").replaceChildren(
-    hBars((passes.passes || []).map((p) => ({ label: p.pass, value: p.tokens_saved_est }))));
+
+  renderPassesBars($("chart-passes"), passes.passes || []);
   $("fb-passes").textContent = (passes.passes || []).map((p) => `${p.pass}: ${p.tokens_saved_est}`).join("; ") || "No data.";
-  const cachePts = pts.map((p) => (p.requests ? (100 * p.cache_hits) / p.requests : 0));
-  $("chart-cache").replaceChildren(lineChart([{ label: "cache hit %", values: cachePts }], 560, 180, ["var(--accent2)"]));
+
+  const cachePts = pts.map((p) => (p.requests ? Math.round((1000 * p.cache_hits) / p.requests) / 10 : 0));
+  renderHtmlLegend($("legend-cache"), [{ label: "cache hit %", color: "var(--series-b)" }]);
+  renderSeriesPlot($("chart-cache"), [
+    { label: "cache hit %", values: cachePts, color: "var(--series-b)", area: true },
+  ], labels, { height: 145, unit: "%", range: summary && summary.range });
   $("fb-cache").textContent = pts.length
     ? "avg " + (cachePts.reduce((a, b) => a + b, 0) / cachePts.length).toFixed(1) + "%"
     : "No data.";
+
   const byMode = (summary && summary.by_mode && Object.keys(summary.by_mode).length) ? summary.by_mode : {};
   if (Object.keys(byMode).length === 0) {
     (reqs.items || []).forEach((r) => { byMode[r.mode] = (byMode[r.mode] || 0) + 1; });
   }
   const totalModeReqs = (summary && summary.requests != null) ? summary.requests : Object.values(byMode).reduce((a, b) => a + b, 0);
-  $("chart-modes").replaceChildren(donut(Object.entries(byMode).map(([label, value]) => ({ label, value }))));
+  const modeTag = $("modes-total-tag");
+  if (modeTag) modeTag.textContent = `Total: ${num(totalModeReqs)}`;
+  renderModeDonut($("chart-modes"), Object.entries(byMode).map(([label, value]) => ({ label, value })), totalModeReqs);
   $("fb-modes").textContent = `Total: ${num(totalModeReqs)} (${Object.entries(byMode).map(([m, c]) => `${m}: ${c}`).join("; ") || "No data"})`;
-  $("chart-latency").replaceChildren(lineChart([
-    { label: "p50", values: pts.map((p) => p.latency_p50_ms) },
-    { label: "p95", values: pts.map((p) => p.latency_p95_ms) },
-  ], 560, 180, ["var(--accent)", "var(--warn)"]));
+
+  renderHtmlLegend($("legend-latency"), [
+    { label: "p50", color: "var(--series-a)" },
+    { label: "p95", color: "var(--series-c)" },
+  ]);
+  renderSeriesPlot($("chart-latency"), [
+    { label: "p50", values: pts.map((p) => p.latency_p50_ms), color: "var(--series-a)" },
+    { label: "p95", values: pts.map((p) => p.latency_p95_ms), color: "var(--series-c)" },
+  ], labels, { height: 145, unit: "ms", range: summary && summary.range });
   $("fb-latency").textContent = pts.length
-    ? "p95 range " + Math.max(...pts.map((p) => p.latency_p95_ms)) + " ms max"
+    ? "p95 max " + Math.max(...pts.map((p) => p.latency_p95_ms)) + " ms"
     : "No data.";
 }
 
 function renderRequests(reqs) {
   const cols = ["time", "model", "mode", "tokens_baseline_est", "tokens_actual", "saved_pct", "passes_applied", "cache_hit", "passthrough"];
-  const items = [...(reqs.items || [])].sort((a, b) => {
+  const bar = $("passthrough-filter-bar");
+  if (bar) bar.classList.toggle("hidden", !state.passthroughOnly);
+  let items = [...(reqs.items || [])];
+  if (state.passthroughOnly) {
+    items = items.filter((r) => Boolean(r.passthrough));
+  }
+  items.sort((a, b) => {
     const va = a[state.sortKey], vb = b[state.sortKey];
     return (va > vb ? 1 : va < vb ? -1 : 0) * state.sortDir;
   });
@@ -251,8 +662,8 @@ function renderRequests(reqs) {
   const body = page.map((r) =>
     `<tr>${cols.map((c) => `<td>${escapeHtml(String(r[c]))}</td>`).join("")}</tr>`).join("");
   $("requests-table").innerHTML =
-    `<table><thead>${head}</thead><tbody>${body || '<tr><td colspan="9">No requests in range.</td></tr>'}</tbody></table>` +
-    `<div class="muted">total ${reqs.total} · page ${state.page + 1}` +
+    `<table><thead>${head}</thead><tbody>${body || '<tr><td colspan="9">No matching requests in range.</td></tr>'}</tbody></table>` +
+    `<div class="muted" style="margin-top:8px">showing ${page.length} of ${reqs.total} · page ${state.page + 1}` +
     ` <button class="ghost" id="prev">‹</button><button class="ghost" id="next">›</button></div>`;
   document.querySelectorAll("#requests-table th").forEach((th) =>
     th.addEventListener("click", () => {
@@ -1348,8 +1759,30 @@ const statusFilterSel = $("specs-status-filter");
 if (statusFilterSel) statusFilterSel.addEventListener("change", renderSpecsList);
 $("theme-toggle").addEventListener("click", () => {
   const cur = document.documentElement.dataset.theme;
-  document.documentElement.dataset.theme = cur === "dark" ? "light" : "dark";
+  const next = cur === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  sessionStorage.setItem("qo_theme", next);
 });
+const askForm = $("ask-form");
+if (askForm) {
+  askForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    askMetricsAction($("ask-input") ? $("ask-input").value : "");
+  });
+}
+document.querySelectorAll("[data-ask]").forEach((btn) =>
+  btn.addEventListener("click", () => {
+    const inp = $("ask-input");
+    if (inp) inp.value = btn.dataset.ask;
+    askMetricsAction(btn.dataset.ask);
+  }));
+const clearPtBtn = $("clear-pt-filter");
+if (clearPtBtn) {
+  clearPtBtn.addEventListener("click", () => {
+    state.passthroughOnly = false;
+    if (state.lastReqs) renderRequests(state.lastReqs);
+  });
+}
 $("token-save").addEventListener("click", () => {
   sessionStorage.setItem("qo_token", $("token-input").value.trim());
   $("token-input").value = "";
@@ -1357,12 +1790,12 @@ $("token-save").addEventListener("click", () => {
 });
 document.querySelectorAll("[data-copy]").forEach((b) =>
   b.addEventListener("click", () => copyText(b.dataset.copy)));
-if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) {
-  document.documentElement.dataset.theme = "light";
-}
+const savedTheme = sessionStorage.getItem("qo_theme");
+document.documentElement.dataset.theme = savedTheme === "dark" ? "dark" : "light";
 if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
   document.querySelectorAll(".skeleton").forEach((e) => (e.style.animation = "none"));
 }
+loadUiConfig();
 $("health").textContent = "checking…";
 api("/ui/api/health").then((h) => {
   $("health").textContent = h.ok ? "healthy" : "DB down";

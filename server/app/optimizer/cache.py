@@ -231,26 +231,47 @@ class SavingsLedger:
             f"COALESCE(SUM(completion_tokens_actual), 0), "
             f"COALESCE(SUM(reasoning_tokens_actual), 0), "
             f"SUM(CASE WHEN prompt_tokens_actual IS NULL THEN 1 ELSE 0 END), "
-            f"COUNT(prompt_tokens_actual) "
+            f"COUNT(prompt_tokens_actual), "
+            f"COALESCE(SUM(CASE WHEN cache_hit AND prompt_tokens_actual IS NOT NULL "
+            f"THEN tokens_baseline_est ELSE 0 END), 0), "
+            f"COALESCE(SUM(CASE WHEN cache_hit AND prompt_tokens_actual IS NOT NULL "
+            f"THEN prompt_tokens_actual ELSE 0 END), 0), "
+            f"COALESCE(SUM(CASE WHEN NOT cache_hit AND prompt_tokens_actual IS NOT NULL "
+            f"THEN tokens_baseline_est ELSE 0 END), 0), "
+            f"COALESCE(SUM(CASE WHEN NOT cache_hit AND prompt_tokens_actual IS NOT NULL "
+            f"THEN prompt_tokens_actual ELSE 0 END), 0) "
             f"FROM {table} WHERE created_at > now() - INTERVAL '{span}'"
         )
         q_modes = (
             f"SELECT COALESCE(mode, 'unknown'), COUNT(*) FROM {table} "
             f"WHERE created_at > now() - INTERVAL '{span}' GROUP BY 1"
         )
+        q_pass_saved = (
+            f"SELECT COALESCE(SUM(GREATEST(0, (pr->>'tokens_before_est')::int - "
+            f"(pr->>'tokens_after_est')::int)), 0) "
+            f"FROM {table}, jsonb_array_elements(pass_reports) pr "
+            f"WHERE created_at > now() - INTERVAL '{span}' "
+            f"AND COALESCE(pr->>'skipped','') = ''"
+        )
         async with self.pool.connection() as conn, conn.cursor() as cur:
             await cur.execute(q)
             r = await cur.fetchone()
             await cur.execute(q_modes)
             modes_rows = await cur.fetchall()
+            await cur.execute(q_pass_saved)
+            pass_saved_row = await cur.fetchone()
 
         (
             base, actual, n, hits, passthroughs, cost, cost_n,
             p95, inv_ap, inv_orig, comp, reas, excl, measured,
+            cache_base, cache_actual, non_cache_base, non_cache_actual,
         ) = r
+        pass_saved_est = int((pass_saved_row or (0,))[0] or 0)
         saved = int(base) - int(actual)
         pct = round(100 * saved / base, 1) if (base and measured) else 0.0
         by_mode = {row[0]: int(row[1]) for row in modes_rows}
+        cache_base_i = int(cache_base or 0)
+        cache_actual_i = int(cache_actual or 0)
 
         return {
             "range": rng,
@@ -266,6 +287,13 @@ class SavingsLedger:
             "requests": int(n),
             "cache_hits": int(hits),
             "cache_hit_rate": round(100 * hits / n, 1) if n else 0.0,
+            "cache_hit_baseline_est": cache_base_i,
+            "cache_hit_prompt_actual": cache_actual_i,
+            "cache_hit_tokens_saved_est": cache_base_i - cache_actual_i,
+            "non_cache_requests": int(n) - int(hits),
+            "non_cache_baseline_est": int(non_cache_base or 0),
+            "non_cache_prompt_actual": int(non_cache_actual or 0),
+            "pass_tokens_saved_est": pass_saved_est,
             "passthroughs": int(passthroughs),
             "invalid_after_pass_events": int(inv_ap or 0),
             "invalid_original_events": int(inv_orig or 0),

@@ -5,15 +5,30 @@ always flagged demo=true; /stats and measured-benchmark numbers never include it
 """
 from __future__ import annotations
 
+import datetime
 import json
 import os
+import re
 from pathlib import Path
+from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
 
+from app.gateway.base import GatewayError, GatewayRateLimited
 from app.optimizer.cache import SavingsLedger
+from app.security import require_bearer
 
 EVALS_RESULTS = Path(__file__).resolve().parents[2] / "evals" / "results"
+_SECRET_RE = re.compile(
+    r"(Bearer\s+|api[-_]?key\s*[:=]\s*|AIza[0-9A-Za-z\-_]+|sk-[0-9A-Za-z\-_]+|gsk_[0-9A-Za-z\-_]+)[^\s\"']*",
+    re.I,
+)
+
+
+class AskIn(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+    range: Literal["1h", "24h", "7d"] = "24h"
 
 
 def _demo_enabled() -> bool:
@@ -24,6 +39,202 @@ def _validate_range(rng: str | None) -> str:
     if rng not in ("1h", "24h", "7d"):
         raise HTTPException(422, "range must be one of 1h, 24h, 7d")
     return rng
+
+
+def _redact(text: str) -> str:
+    return _SECRET_RE.sub("[REDACTED]", text)
+
+
+def _safe_grafana_url(request: Request) -> str | None:
+    settings = getattr(request.app.state, "settings", None)
+    raw = (getattr(settings, "grafana_url", "") or os.environ.get("GRAFANA_URL", "")).strip()
+    if raw.startswith(("http://", "https://")):
+        return raw
+    return None
+
+
+def _llm_key_configured(request: Request) -> bool:
+    if getattr(request.app.state, "allow_ui_llm", False):
+        return True
+    settings = getattr(request.app.state, "settings", None)
+    keys = [
+        getattr(settings, "gemini_api_key", "") if settings else "",
+        getattr(settings, "groq_api_key", "") if settings else "",
+        os.environ.get("GEMINI_API_KEY", ""),
+        os.environ.get("GROQ_API_KEY", ""),
+    ]
+    return any(isinstance(k, str) and k.strip() for k in keys)
+
+
+def _compact_facts(summary: dict, passes: list[dict], demo: bool) -> dict:
+    return {
+        "range": summary.get("range", "24h"),
+        "demo": demo,
+        "requests": int(summary.get("requests", 0)),
+        "cache_hits": int(summary.get("cache_hits", 0)),
+        "cache_hit_rate": float(summary.get("cache_hit_rate", 0.0)),
+        "passthroughs": int(summary.get("passthroughs", 0)),
+        "prompt_tokens_baseline_est": int(summary.get("prompt_tokens_baseline_est", 0)),
+        "prompt_tokens_actual": int(summary.get("prompt_tokens_actual", 0)),
+        "tokens_saved_est": int(summary.get("tokens_saved_est", 0)),
+        "tokens_saved_pct_est": float(summary.get("tokens_saved_pct_est", 0.0)),
+        "cache_hit_tokens_saved_est": int(summary.get("cache_hit_tokens_saved_est", 0)),
+        "pass_tokens_saved_est": int(summary.get("pass_tokens_saved_est", 0)),
+        "completion_tokens": int(summary.get("completion_tokens", 0)),
+        "reasoning_tokens": int(summary.get("reasoning_tokens", 0)),
+        "excluded_count": int(summary.get("excluded_count", 0)),
+        "latency_p95_ms": int(summary.get("latency_p95_ms", 0)),
+        "invalid_after_pass_events": int(summary.get("invalid_after_pass_events", 0)),
+        "invalid_original_events": int(summary.get("invalid_original_events", 0)),
+        "cost_saved_usd": summary.get("cost_saved_usd"),
+        "by_mode": summary.get("by_mode", {}),
+        "top_passes": [
+            {"pass": p.get("pass"), "tokens_saved_est": int(p.get("tokens_saved_est", 0)),
+             "uses": int(p.get("uses", 0))}
+            for p in passes[:5]
+        ],
+    }
+
+
+def _deterministic_answer(question: str, facts: dict) -> str:
+    q = question.lower()
+    reqs = facts["requests"]
+    rng = facts["range"]
+    if reqs == 0:
+        return f"No proxy requests were recorded in the last {rng} yet."
+    saved = facts["tokens_saved_est"]
+    pct = facts["tokens_saved_pct_est"]
+    hits = facts["cache_hits"]
+    rate = facts["cache_hit_rate"]
+    pt = facts["passthroughs"]
+    p95 = facts["latency_p95_ms"]
+    cache_saved = facts["cache_hit_tokens_saved_est"]
+    pass_saved = facts["pass_tokens_saved_est"]
+    delta_phrase = (
+        f"saved an estimated {saved:,} prompt tokens ({pct}%)"
+        if saved >= 0
+        else f"increased prompt tokens by an estimated {-saved:,} (+{-pct}%)"
+    )
+    if any(w in q for w in ("cache", "p9", "hit")):
+        return (
+            f"Cache hit rate is {rate}% ({hits} of {reqs} requests) over the last {rng}. "
+            f"P9 cache hits accounted for {cache_saved:,} estimated prompt tokens vs "
+            f"{pass_saved:,} from compaction passes."
+        )
+    if "passthrough" in q:
+        pt_note = (
+            "Click the Passthroughs tile to filter Recent requests."
+            if pt > 0
+            else "All requests ran through the optimizer."
+        )
+        return (
+            f"There were {pt} passthrough request(s) out of {reqs} total in the last {rng}. {pt_note}"
+        )
+    if any(w in q for w in ("latency", "slow", "p95", "ms")):
+        return f"Added proxy latency p95 is {p95} ms across {reqs} requests in the last {rng}."
+    if any(w in q for w in ("cost", "price", "usd", "$")):
+        cost = facts["cost_saved_usd"]
+        if cost is None:
+            return (
+                f"Cost saved is unpriced for the last {rng} because the provider did not report pricing. "
+                f"By volume, requests {delta_phrase}."
+            )
+        return f"Estimated cost saved is ${cost:.4f} over the last {rng} ({delta_phrase})."
+    if any(w in q for w in ("pass", "compact", "funnel")):
+        top = facts["top_passes"]
+        top_txt = (
+            ", ".join(f"{p['pass']} ({p['tokens_saved_est']:,} est)" for p in top)
+            if top
+            else "none applied"
+        )
+        return (
+            f"Over the last {rng}, baseline prompt estimate was {facts['prompt_tokens_baseline_est']:,} "
+            f"and actual prompt input was {facts['prompt_tokens_actual']:,} ({delta_phrase}). "
+            f"Compaction passes saved {pass_saved:,} est ({top_txt}); "
+            f"P9 cache hits accounted for {cache_saved:,} est."
+        )
+    return (
+        f"In the last {rng} ({reqs} requests): {delta_phrase} "
+        f"(baseline-est {facts['prompt_tokens_baseline_est']:,} -> "
+        f"actual {facts['prompt_tokens_actual']:,}), "
+        f"cache hit rate {rate}% ({hits} hits), {pt} passthroughs, p95 added latency {p95} ms."
+    )
+
+
+def _deterministic_insight(facts: dict, date_iso: str, demo: bool) -> dict:
+    rng = facts["range"]
+    reqs = facts["requests"]
+    if demo:
+        return {
+            "date": date_iso,
+            "range": rng,
+            "demo": True,
+            "cached": True,
+            "source": "demo_canned",
+            "title": "Demo traffic snapshot",
+            "insight": (
+                f"Showing seeded demo rows ({reqs} requests, {facts['cache_hit_rate']}% cache hit rate). "
+                "Demo insights are canned and never represent measured benchmark results."
+            ),
+            "highlights": [
+                f"P9 cache hits: {facts['cache_hits']} / {reqs} requests",
+                f"Passthroughs: {facts['passthroughs']} · p95 latency: {facts['latency_p95_ms']} ms",
+            ],
+            "note": "Demo mode active (UI_DEMO=1) — canned insight, no LLM called.",
+        }
+    if reqs == 0:
+        return {
+            "date": date_iso,
+            "range": rng,
+            "demo": False,
+            "cached": False,
+            "source": "deterministic_fallback",
+            "title": "Waiting for proxy traffic",
+            "insight": (
+                f"No requests recorded in the last {rng}. "
+                "Point a client at /v1 to populate the ledger."
+            ),
+            "highlights": [
+                "Connect tab has copy-ready OpenAI, Anthropic, and MCP snippets",
+                "Real benchmark numbers remain separate under Measured benchmark",
+            ],
+            "note": "No LLM API key configured — deterministic summary from live ledger metrics.",
+        }
+    saved = facts["tokens_saved_est"]
+    pct = facts["tokens_saved_pct_est"]
+    title = (
+        f"Estimated {pct}% prompt token savings"
+        if saved >= 0
+        else f"Net prompt increase (+{-pct}%)"
+    )
+    highlights = [
+        f"P9 cache: {facts['cache_hits']} hits ({facts['cache_hit_rate']}%) · "
+        f"Passes: {facts['pass_tokens_saved_est']:,} est saved",
+        f"Added latency p95: {facts['latency_p95_ms']} ms · "
+        f"Validity-guard: {facts['invalid_after_pass_events']} / {facts['invalid_original_events']}",
+    ]
+    if facts["passthroughs"] > 0:
+        highlights.append(f"{facts['passthroughs']} passthrough request(s) bypassed compaction")
+    if facts["excluded_count"] > 0:
+        highlights.append(f"{facts['excluded_count']} older unmeasured row(s) excluded from prompt delta")
+    return {
+        "date": date_iso,
+        "range": rng,
+        "demo": False,
+        "cached": False,
+        "source": "deterministic_fallback",
+        "title": title,
+        "insight": _deterministic_answer("summary", facts),
+        "highlights": highlights,
+        "note": "No LLM API key configured — deterministic summary from live ledger metrics.",
+    }
+
+
+def _check_ui_rate_limit(request: Request) -> None:
+    limiter = getattr(request.app.state, "rate_limiter", None)
+    if limiter is not None:
+        key = request.client.host if request.client else "anon"
+        limiter.check(f"ui:{key}")
 
 
 def build_ui_router(app):  # type: ignore[no-untyped-def]
@@ -204,5 +415,158 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
             return {"ok": True}
         except Exception:
             return {"ok": False}
+
+    @router.get("/config")
+    async def ui_config(request: Request) -> dict:
+        """Public non-secret UI flags (never exposes API keys or bearer tokens)."""
+        return {
+            "grafana_url": _safe_grafana_url(request),
+            "demo": _demo_enabled(),
+            "llm_configured": _llm_key_configured(request),
+        }
+
+    @router.post("/ask")
+    async def ask_metrics(
+        body: AskIn,
+        request: Request,
+        _auth: None = Depends(require_bearer),
+    ) -> dict:
+        """Answer a natural-language question grounded strictly in live /ui/api/* metrics."""
+        _check_ui_rate_limit(request)
+        rng = _validate_range(body.range)
+        demo = _demo_enabled()
+        ledger = SavingsLedger(request.app.state.pool)
+        summary_data = await ledger.summary(rng, demo=demo)
+        passes_data = await ledger.passes(rng, demo=demo)
+        facts = _compact_facts(summary_data, passes_data, demo=demo)
+
+        gateway = getattr(request.app.state, "gateway", None)
+        if gateway is not None and _llm_key_configured(request) and not demo:
+            messages = [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are an analytics assistant for Query Optimizer. Answer concisely in 1-3 "
+                        "plain-text sentences using ONLY the JSON metrics provided. Never invent "
+                        "numbers, never mention API keys, and label baseline tokens as estimates."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": json.dumps({"question": body.question, "metrics": facts}),
+                },
+            ]
+            try:
+                res = gateway.complete("classifier", messages)
+                answer = _redact((res.text or "").strip())
+                if answer:
+                    return {
+                        "question": body.question,
+                        "range": rng,
+                        "demo": demo,
+                        "source": "llm",
+                        "model": res.model,
+                        "answer": answer[:1200],
+                        "facts": facts,
+                        "note": "Grounded in live ledger metrics via gateway.",
+                    }
+            except (GatewayRateLimited, GatewayError, Exception):
+                return {
+                    "question": body.question,
+                    "range": rng,
+                    "demo": demo,
+                    "source": "deterministic_fallback",
+                    "answer": _deterministic_answer(body.question, facts),
+                    "facts": facts,
+                    "note": "LLM unavailable — showing deterministic summary from live ledger metrics.",
+                }
+
+        note = (
+            "Demo mode active (UI_DEMO=1) — deterministic summary without LLM calls."
+            if demo
+            else "No LLM API key configured — deterministic summary from live ledger metrics."
+        )
+        return {
+            "question": body.question,
+            "range": rng,
+            "demo": demo,
+            "source": "deterministic_fallback",
+            "answer": _deterministic_answer(body.question, facts),
+            "facts": facts,
+            "note": note,
+        }
+
+    @router.get("/insights")
+    async def daily_insights(
+        request: Request,
+        range: str = "24h",
+        _auth: None = Depends(require_bearer),
+    ) -> dict:
+        """Daily cached insight card (canned in demo mode; honest fallback without API key)."""
+        _check_ui_rate_limit(request)
+        rng = _validate_range(range)
+        demo = _demo_enabled()
+        today = datetime.date.today().isoformat()
+        cache: dict = getattr(request.app.state, "insights_cache", {})
+        if not isinstance(cache, dict):
+            cache = {}
+            request.app.state.insights_cache = cache
+        cache_key = (today, rng, demo)
+        if cache_key in cache:
+            return {**cache[cache_key], "cached": True}
+
+        ledger = SavingsLedger(request.app.state.pool)
+        summary_data = await ledger.summary(rng, demo=demo)
+        passes_data = await ledger.passes(rng, demo=demo)
+        facts = _compact_facts(summary_data, passes_data, demo=demo)
+
+        if demo:
+            payload = _deterministic_insight(facts, today, demo=True)
+            cache[cache_key] = payload
+            return payload
+
+        gateway = getattr(request.app.state, "gateway", None)
+        if gateway is not None and _llm_key_configured(request) and facts["requests"] > 0:
+            messages = [
+                {
+                    "role": "system",
+                    "content": (
+                        "Summarize these Query Optimizer metrics as JSON with keys: "
+                        "title (max 8 words), insight (1-2 plain sentences), "
+                        "highlights (list of 2 short strings). Use ONLY provided numbers."
+                    ),
+                },
+                {"role": "user", "content": json.dumps(facts)},
+            ]
+            try:
+                res = gateway.complete("classifier", messages)
+                parsed = json.loads((res.text or "").strip())
+                if isinstance(parsed, dict) and parsed.get("insight"):
+                    payload = {
+                        "date": today,
+                        "range": rng,
+                        "demo": False,
+                        "cached": False,
+                        "source": "llm",
+                        "model": res.model,
+                        "title": _redact(str(parsed.get("title") or "Daily metrics insight"))[:80],
+                        "insight": _redact(str(parsed["insight"]))[:600],
+                        "highlights": [
+                            _redact(str(h))[:160]
+                            for h in (parsed.get("highlights") or [])[:4]
+                        ],
+                        "note": "Daily cached insight grounded in live ledger metrics.",
+                    }
+                    cache[cache_key] = payload
+                    return payload
+            except Exception:
+                fallback = _deterministic_insight(facts, today, demo=False)
+                fallback["note"] = "LLM unavailable — showing deterministic daily summary."
+                cache[cache_key] = fallback
+                return fallback
+
+        payload = _deterministic_insight(facts, today, demo=False)
+        cache[cache_key] = payload
+        return payload
 
     return router

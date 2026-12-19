@@ -346,6 +346,7 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
             return Response(to_openapi_yaml(package), media_type="application/yaml")
         raise HTTPException(422, f"unknown format {format!r} (json|markdown|openapi)")
 
+    app.state.insights_cache = {}
     app.include_router(build_proxy_router(app))
     app.include_router(build_ui_router(app))
     ui_dir = Path(__file__).resolve().parent / "ui"
