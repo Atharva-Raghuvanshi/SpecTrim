@@ -29,13 +29,15 @@ docs/AGENT_RULES.md, docs/log.md (last ~30 lines), and this file.
   (gemini-2.5-flash cheap stages, gemini-2.5-pro builder stages) switchable via ACTIVE_CONFIG;
   proxy CHEAP/STRONG routing env-overridable with Gemini defaults; FakeGateway suite + isolation
   test stay green; one manual live smoke (never in CI).
-- [ ] **WP22 — Speech-to-spec backend port** (from github.com/bitmorphic/speech-to-spec, MIT).
-  `server/app/speech/` package: constraint regex heuristics + strict-JSON lint/spec/tests/diagrams
+- [x] **WP22 — Speech-to-spec backend port** (from github.com/bitmorphic/speech-to-spec, MIT).
+  `server/app/speech/` package: quote verification & finding validation + strict-JSON lint/spec/tests/diagrams
   prompts adapted to LiteLLM/Gemini JSON mode through the Gateway. `POST /speech/lint` synchronous
   transcript lint; transcript-mode sessions (`input_type: "transcript"`) whose lint pre-stage feeds
   the existing question_gate; spec package extended with BDD tests, Mermaid diagrams, build-pack
-  prompts. Migration 006 (sessions.input_type); versioned prompts `prompts/lint/v1.md`;
-  FakeGateway golden-transcript tests.
+  prompts. Migration `006_speech.sql` (sessions.input_type); versioned prompts `prompts/lint/v1.md`
+  (+ `speech_spec`, `test_cases`, `diagrams`); root `NOTICE`; FakeGateway golden-transcript tests
+  (`server/tests/test_speech.py`). *(Note: WP21.1 pending to update `gemini-2.5-*`, pin the 4 speech
+  stages, and fix `CONFIG_VERSION`.)*
 - [ ] **WP23 — Speech-to-spec UI.** New spec page transcript tab (paste box, live constraint
   highlighting, readiness gauge, conflict map), questions flow reuses existing modal, SSE progress;
   spec viewer sections for BDD tests, Mermaid diagrams (mermaid.js CDN), build-pack copy buttons.

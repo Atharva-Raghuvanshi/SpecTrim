@@ -6,6 +6,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.speech.schemas import SpeechSection
+
 SESSION_ID_RE = re.compile(r"^ses_[a-z0-9]+$")
 
 
@@ -96,6 +98,7 @@ class SpecPackage(Strict):
     contract: Contract
     validation: ValidationReport
     diff_from_previous: dict[str, Any] | None = None
+    speech: SpeechSection | None = None  # transcript sessions only (speech-to-spec port)
 
     @field_validator("session_id")
     @classmethod

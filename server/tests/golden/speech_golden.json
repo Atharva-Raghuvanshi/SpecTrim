@@ -1,0 +1,111 @@
+{
+  "transcript": "I want a small bill-splitting app for our roommate group. No login at all, everyone just opens the link and uses it anonymously. Actually wait, scratch that email reminder idea, I mean send push notifications instead for unpaid bills. Each person should see their own personal balance and private payment history that nobody else can view. Store everything only in local browser storage with no backend database.",
+  "lint": {
+    "summary": "Anonymous bill-splitting app for roommates with personal private balances, push reminders, and local-only storage.",
+    "analysis": {
+      "constraints": [
+        "no login",
+        "local browser storage",
+        "no backend database"
+      ],
+      "requirements": [
+        "bill-splitting for roommates",
+        "push notifications for unpaid bills",
+        "personal balance and private payment history"
+      ]
+    },
+    "self_corrections": [
+      {
+        "id": "sc-1",
+        "earlier_quote": "email reminder idea",
+        "final_quote": "send push notifications instead for unpaid bills",
+        "resolution": "Replaced email reminders with push notifications."
+      }
+    ],
+    "contradictions": [
+      {
+        "id": "c-1",
+        "severity": "high",
+        "quote_a": "No login at all",
+        "quote_b": "private payment history that nobody else can view",
+        "why": "Private per-user history requires identifying the user."
+      },
+      {
+        "id": "c-2",
+        "severity": "medium",
+        "quote_a": "Store everything only in local browser storage",
+        "quote_b": "send push notifications instead for unpaid bills",
+        "why": "Push reminders for shared unpaid bills require shared server state."
+      },
+      {
+        "id": "c-superseded",
+        "severity": "medium",
+        "quote_a": "email reminder idea",
+        "quote_b": "send push notifications instead for unpaid bills",
+        "why": "Already superseded by sc-1 and must be dropped deterministically."
+      }
+    ],
+    "missing_decisions": [
+      {
+        "id": "md-1",
+        "topic": "Currency and rounding",
+        "why_it_matters": "Split cents must round consistently."
+      },
+      {
+        "id": "md-2",
+        "topic": "Settlement recording",
+        "why_it_matters": "Need a rule for marking debts paid."
+      }
+    ],
+    "questions": [
+      {
+        "id": "q-1",
+        "question": "How should roommates identify themselves for private history?",
+        "relates_to": ["c-1"],
+        "options": ["Magic link login", "Shared group view without private history"]
+      },
+      {
+        "id": "q-2",
+        "question": "Where should shared bills and reminder schedules live?",
+        "relates_to": ["c-2"],
+        "options": ["Minimal backend database", "Drop push reminders and stay local-only"]
+      },
+      {
+        "id": "q-3",
+        "question": "How should split remainders be rounded?",
+        "relates_to": ["md-1"],
+        "options": ["Assign remainder cent to payer", "Split to nearest cent"]
+      },
+      {
+        "id": "q-dropped",
+        "question": "Should this reference the superseded contradiction?",
+        "relates_to": ["c-superseded"],
+        "options": ["Yes", "No"]
+      }
+    ]
+  },
+  "speech_spec": {
+    "answer_conflicts": [],
+    "spec_markdown": "# Roommate Bill Splitter\n\n## Overview\n\nSplit bills across a roommate group.\n\n## Acceptance checklist\n\n- [ ] Add a shared expense\n- [ ] View personal balance\n"
+  },
+  "test_cases": {
+    "test_cases": [
+      {
+        "id": "TC-01",
+        "title": "Add shared expense",
+        "given": "A roommate group exists",
+        "when": "A user submits an expense",
+        "then": "Balances update for each member",
+        "related_checklist_item": "Add a shared expense"
+      },
+      {
+        "id": "TC-BAD",
+        "title": "Missing required given/when/then"
+      }
+    ]
+  },
+  "diagrams": {
+    "flowchart": "```mermaid\nflowchart TD\n  Start[\"Open app\"] End1[\"\"] Start --> End1\n```",
+    "er_diagram": "```mermaid\nerDiagram\n  GROUP {\n    string id PK\n    string[] member_names\n  }\n```"
+  }
+}

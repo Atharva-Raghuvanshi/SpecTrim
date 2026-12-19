@@ -12,16 +12,18 @@ class SessionsRepo:
     def __init__(self, pool) -> None:
         self.pool = pool
 
-    async def create_idempotent(self, idea: str, idempotency_key: str) -> tuple[str, bool]:
+    async def create_idempotent(
+        self, idea: str, idempotency_key: str, input_type: str = "idea"
+    ) -> tuple[str, bool]:
         """Returns (session_id, created). Reuse returns the existing session (FR-2)."""
         session_id = f"ses_{uuid.uuid4().hex[:12]}"
         trace_id = uuid.uuid4().hex
         async with self.pool.connection() as conn, conn.cursor() as cur:
             await cur.execute(
-                "INSERT INTO sessions (id, trace_id, idempotency_key, idea) "
-                "VALUES (%s, %s, %s, %s) ON CONFLICT (idempotency_key) DO NOTHING "
+                "INSERT INTO sessions (id, trace_id, idempotency_key, idea, input_type) "
+                "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (idempotency_key) DO NOTHING "
                 "RETURNING id",
-                (session_id, trace_id, idempotency_key, idea),
+                (session_id, trace_id, idempotency_key, idea, input_type),
             )
             row = await cur.fetchone()
             if row is None:  # lost a race: fetch the winner
@@ -36,7 +38,7 @@ class SessionsRepo:
     async def get(self, session_id: str) -> dict[str, Any] | None:
         async with self.pool.connection() as conn, conn.cursor() as cur:
             await cur.execute(
-                "SELECT id, status, trace_id, current_version, spend_usd, idea, created_at "
+                "SELECT id, status, trace_id, current_version, spend_usd, idea, created_at, input_type "
                 "FROM sessions WHERE id = %s",
                 (session_id,),
             )
@@ -51,6 +53,7 @@ class SessionsRepo:
             "spend_usd": float(row[4]),
             "idea": row[5],
             "created_at": row[6].isoformat(),
+            "input_type": row[7],
         }
 
     async def set_status(self, session_id: str, status: str, current_version: int | None = None) -> None:
@@ -79,6 +82,16 @@ class SessionsRepo:
             await cur.execute("SELECT usd FROM daily_spend WHERE day = CURRENT_DATE")
             row = await cur.fetchone()
         return float(row[0]) if row else 0.0
+
+    async def add_daily_spend(self, usd: float) -> None:
+        """Count spend that belongs to no session (e.g. a standalone lint) against the daily cap."""
+        async with self.pool.connection() as conn, conn.cursor() as cur:
+            await cur.execute(
+                "INSERT INTO daily_spend (day, usd) VALUES (CURRENT_DATE, %s) "
+                "ON CONFLICT (day) DO UPDATE SET usd = daily_spend.usd + EXCLUDED.usd",
+                (usd,),
+            )
+            await conn.commit()
 
     async def idea(self, session_id: str) -> str:
         async with self.pool.connection() as conn, conn.cursor() as cur:
@@ -293,6 +306,16 @@ class QuestionsRepo:
             )
             rows = await cur.fetchall()
         return [r[0] for r in rows]
+
+    async def answers_by_id(self, session_id: str) -> dict[str, str]:
+        async with self.pool.connection() as conn, conn.cursor() as cur:
+            await cur.execute(
+                "SELECT id, answer FROM questions WHERE session_id = %s "
+                "AND answer IS NOT NULL ORDER BY id",
+                (session_id,),
+            )
+            rows = await cur.fetchall()
+        return {r[0]: r[1] for r in rows}
 
 
 class EventsRepo:

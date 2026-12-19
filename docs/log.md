@@ -861,3 +861,63 @@ $ make lint          # ruff: All checks passed! / mypy: no issues in 55 source f
 $ ACTIVE_CONFIG=gemini .venv/Scripts/python -c "from app.gateway.config import load_models_config; c=load_models_config(); print(c.for_stage('spec_writer').model, '|', c.for_stage('classifier').model)"
 gemini/gemini-2.5-pro | gemini/gemini-2.5-flash
 ```
+
+## WP22 — Speech-to-spec backend port (2026-12-19)
+
+**Date:** 2026-12-19
+**Status:** DONE (FakeGateway green, DB tests & `make migrate` pending Postgres up). 109 passed / 81 skipped, ruff + mypy clean; coverage 54.21% (below 80% gate strictly because Postgres/Docker daemon is down so `orchestrator.py` / `repos.py` / `migrate.py` / `db.py` DB tests skipped — `inmemory.py` and `package.py` are at 100%).
+
+### What was done
+- **Speech package (`server/app/speech/`, ported from `github.com/bitmorphic/speech-to-spec`, MIT):**
+  - `__init__.py`, `schemas.py`, `validate.py`, `readiness.py`, `lint.py`, `brief.py`, `enrich.py`, `build_pack.py`.
+  - Fixed mutable default arg in `server/app/speech/build_pack.py` (`test_cases: list[TestCase] | None = None`).
+  - Fixed mypy `union-attr` error in `server/app/speech/readiness.py:24` (`answer is not None and ...`).
+- **Versioned prompts:** `prompts/lint/v1.md`, `prompts/speech_spec/v1.md`, `prompts/test_cases/v1.md`, `prompts/diagrams/v1.md`.
+- **Migration:** `server/app/storage/migrations/006_speech.sql` (`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS input_type TEXT NOT NULL DEFAULT 'idea';`).
+- **Pipeline & storage integration:**
+  - `server/app/schemas/package.py`: optional `speech: SpeechSection | None = None` on `SpecPackage` (backward compatible with existing packages).
+  - `server/app/storage/repos.py`: `input_type` on `SessionsRepo.create_idempotent()` / `get()`, `SessionsRepo.add_daily_spend()`, and `QuestionsRepo.answers_by_id()`.
+  - `server/app/pipeline/inmemory.py`: `run_pipeline(..., input_type="idea")` with lint pre-stage, `merge_gate`, `build_brief`, and `enrich_speech`.
+  - `server/app/pipeline/orchestrator.py`: `_run_lint()`, `_enrich_speech()`, and transcript handling in `run_pipeline_job()` / `run_revision_job()`.
+- **FastAPI routes (`server/app/main.py`):**
+  - Added `POST /speech/lint` (synchronous transcript lint) guarded by `transcript_problem()` (422), `require_bearer`, `rate_limiter`, `enforce_daily_spend`, and `add_daily_spend()`; maps `GatewayRateLimited` -> 429 and `GatewayError` -> 502; logs metadata only (no raw transcript content).
+  - Extended `CreateSession` / `POST /sessions` with `input_type: Literal["idea", "transcript"] = "idea"`, validating transcript length via `transcript_problem()` and passing `input_type` to `create_idempotent()`. Transcript `session_created` event logs `{input_type, length}` instead of raw transcript prefix.
+- **MIT attribution:** Added repo-root `NOTICE` listing all adapted files in `server/app/speech/` and `prompts/`; flagged upstream copyright line/year as pending manual copy from `github.com/bitmorphic/speech-to-spec`.
+- **Tests (FakeGateway only):** Added `server/tests/golden/speech_golden.json` and `server/tests/test_speech.py` covering `validate.py`, `readiness.py`, `lint_transcript()` (happy path, non-JSON retry, clean twice, permanent failure), `brief.py` (`gate_from_lint`, `merge_gate`, `build_brief`, `YOU_DECIDE_ANSWER`), `enrich.py` (Mermaid sanitizers, malformed test drop, best-effort vs `GatewayRateLimited`), `build_pack.py`, `run_pipeline(..., input_type="transcript")`, `SpecPackage` backward compatibility (`speech=None`), and `POST /speech/lint` + `POST /sessions` (`input_type="transcript"`).
+
+### Decisions / Assumptions
+- Left `config/models.yaml` (`gemini-2.5-*`) and `orchestrator.py:48` (`CONFIG_VERSION = "single_model"`) untouched to avoid stage hash drift in WP22; tracked as WP21.1 right after WP22.
+- Kept `006_speech.sql` name unchanged; `007_*.sql` is reserved for `tenant_id` BYOK isolation.
+- Did not add a duplicate backend constraint-regex extractor; constraints come from the lint LLM prompt and all quotes/findings are verified deterministically in `validate.py`.
+- Re-aligned future deployment plan notes toward Vercel Hobby + Neon Free Postgres + BYOK (per-call `api_key`, `tenant_id` isolation, Streamable HTTP `/mcp`).
+
+### Open issues
+- Docker Desktop daemon was not running during WP22 verification, so `make migrate` (`006_speech.sql`), the 1 DB-backed API test in `test_speech.py`, and the other 80 DB tests skipped (coverage 54.21% < 80% gate). Re-run `make migrate`, `make test`, and `make coverage` once Postgres is up.
+- `NOTICE` needs the exact upstream copyright line/year copied manually from `github.com/bitmorphic/speech-to-spec` before public redistribution.
+- Harmless `PytestCollectionWarning` on `TestCase` import in `server/tests/test_speech.py`.
+- WP21.1 pending: update `gemini-2.5-*` -> `3.5-flash-lite` / `3.8-flash`, pin the 4 speech stages in `config/models.yaml`, and fix `CONFIG_VERSION` in `orchestrator.py:48`.
+
+### Verify
+```
+$ docker compose stop worker
+failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine (daemon not running)
+
+$ make migrate
+psycopg.OperationalError: connection failed: connection to server at "127.0.0.1", port 5433 failed (Postgres down)
+
+$ make test
+109 passed, 81 skipped, 1 warning in 17.53s
+
+$ .venv/Scripts/python.exe -m ruff check --no-cache .
+All checks passed!
+
+$ .venv/Scripts/python.exe -m mypy --cache-dir ... server/app
+Success: no issues found in 63 source files
+
+$ make coverage
+server\app\pipeline\inmemory.py   56   0  100%
+server\app\schemas\package.py     76   0  100%
+TOTAL                            760 348   54%
+FAIL Required test coverage of 80% not reached. Total coverage: 54.21%
+109 passed, 81 skipped, 1 warning in 18.98s   # DB tests skipped (Postgres down)
+```

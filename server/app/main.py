@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import AsyncIterator
+from typing import AsyncIterator, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from app import winloop  # noqa: F401  (must run before asyncio/psycopg on Windows)
 from app.api_sse import sse_response
 from app.exports import to_markdown, to_openapi_yaml
-from app.gateway.base import Gateway
+from app.gateway.base import Gateway, GatewayError, GatewayRateLimited
 from app.gateway.config import load_models_config
 from app.gateway.litellm_gateway import LiteLLMGateway
 from app.observability import REQUESTS, SESSIONS_CREATED, get_logger, setup_logging, trace_id_var
@@ -23,6 +23,8 @@ from app.pipeline.orchestrator import PipelineContext, cancel_session
 from app.pipeline.states import InvalidTransition
 from app.security import SlidingWindowRateLimiter, enforce_daily_spend, require_bearer
 from app.settings import Settings, get_settings
+from app.speech.lint import lint_transcript, transcript_problem
+from app.speech.readiness import calculate_readiness_score
 from app.storage.db import close_pool, open_pool
 from app.storage.migrate import apply_migrations
 from app.storage.repos import EventsRepo, JobsRepo, QuestionsRepo, SessionsRepo, VersionsRepo
@@ -31,6 +33,11 @@ from app.ui_api import build_ui_router
 
 class CreateSession(BaseModel):
     idea: str = Field(min_length=1)
+    input_type: Literal["idea", "transcript"] = "idea"
+
+
+class SpeechLintIn(BaseModel):
+    transcript: str = Field(min_length=1)
 
 
 class AnswerItem(BaseModel):
@@ -127,6 +134,46 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
                 return PlainTextResponse("DB unreachable", status_code=503)
         return PlainTextResponse("OK")
 
+    @app.post("/speech/lint")
+    async def speech_lint(
+        body: SpeechLintIn,
+        request: Request,
+        _auth: None = Depends(require_bearer),
+    ) -> JSONResponse:
+        problem = transcript_problem(body.transcript)
+        if problem is not None:
+            raise HTTPException(422, problem)
+        settings: Settings = request.app.state.settings
+        request.app.state.rate_limiter.check(
+            request.client.host if request.client else "anon"
+        )
+        sessions = repos(request)["sessions"]
+        await enforce_daily_spend(sessions, settings.spend_cap_usd_per_day)
+        try:
+            lint, res = lint_transcript(request.app.state.gateway, body.transcript)
+        except GatewayRateLimited as exc:
+            raise HTTPException(429, str(exc)) from exc
+        except GatewayError as exc:
+            raise HTTPException(502, str(exc)) from exc
+        await sessions.add_daily_spend(res.cost_usd or 0.0)
+        get_logger("api").info(
+            "speech_lint_completed",
+            length=len(body.transcript),
+            model=res.model,
+            contradictions=len(lint.contradictions),
+            missing_decisions=len(lint.missing_decisions),
+            questions=len(lint.questions),
+        )
+        score = calculate_readiness_score(lint.contradictions, lint.missing_decisions)
+        return JSONResponse({
+            "lint": lint.model_dump(),
+            "readiness": {"baseline": score.baseline, "current": score.current},
+            "usage": res.usage.model_dump(),
+            "model": res.model,
+            "latency_ms": res.latency_ms,
+            "cost_usd": res.cost_usd,
+        })
+
     @app.post("/sessions", status_code=201)
     async def create_session(
         body: CreateSession,
@@ -136,17 +183,28 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
     ) -> JSONResponse:
         if not idempotency_key.strip():
             raise HTTPException(422, "Idempotency-Key must be non-empty")
+        if body.input_type == "transcript":
+            problem = transcript_problem(body.idea)
+            if problem is not None:
+                raise HTTPException(422, problem)
         settings: Settings = request.app.state.settings
         request.app.state.rate_limiter.check(
             request.client.host if request.client else "anon"
         )
         r = repos(request)
         await enforce_daily_spend(r["sessions"], settings.spend_cap_usd_per_day)
-        session_id, created = await r["sessions"].create_idempotent(body.idea, idempotency_key)
+        session_id, created = await r["sessions"].create_idempotent(
+            body.idea, idempotency_key, input_type=body.input_type
+        )
         if created:
             SESSIONS_CREATED.inc()
-            get_logger("api").info("session_created", session_id=session_id)
-            await r["events"].append(session_id, "session_created", {"idea": body.idea[:200]})
+            if body.input_type == "transcript":
+                get_logger("api").info("session_created", session_id=session_id, input_type="transcript")
+                event_payload = {"input_type": "transcript", "length": len(body.idea)}
+            else:
+                get_logger("api").info("session_created", session_id=session_id)
+                event_payload = {"idea": body.idea[:200]}
+            await r["events"].append(session_id, "session_created", event_payload)
             await r["jobs"].enqueue(session_id)
         session = await r["sessions"].get(session_id)
         code = 201 if created else 200

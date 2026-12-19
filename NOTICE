@@ -1,0 +1,40 @@
+THIRD-PARTY NOTICES
+
+This repository includes code and prompt templates adapted from the following
+open-source project under the MIT License:
+
+Project: speech-to-spec
+Source:  https://github.com/bitmorphic/speech-to-spec
+License: MIT License
+
+Upstream copyright notice:
+  [PENDING MANUAL COPY: the exact copyright line/year from the upstream
+  bitmorphic/speech-to-spec LICENSE file was not present in this workspace.
+  Copy the original `Copyright (c) ...` line and full MIT permission text from
+  https://github.com/bitmorphic/speech-to-spec before public redistribution.]
+
+Adapted files in this repository:
+  Code (server/app/speech/):
+    - server/app/speech/__init__.py
+    - server/app/speech/schemas.py       (adapted from lib/types.ts, lib/schema.ts)
+    - server/app/speech/validate.py      (adapted from lib/validate.ts)
+    - server/app/speech/readiness.py     (adapted from lib/readiness.ts)
+    - server/app/speech/lint.py          (adapted from lib/llm.ts)
+    - server/app/speech/brief.py         (glue to this project's pipeline/question gate)
+    - server/app/speech/enrich.py        (adapted from lib/spec.ts, lib/test-cases.ts, lib/diagrams.ts)
+    - server/app/speech/build_pack.py    (adapted from components/BuildPack.tsx)
+
+  Prompts (prompts/):
+    - prompts/lint/v1.md
+    - prompts/speech_spec/v1.md
+    - prompts/test_cases/v1.md
+    - prompts/diagrams/v1.md
+
+Modifications made during porting:
+  - Translated from TypeScript to Python/Pydantic.
+  - Routed all LLM calls through this project's Gateway protocol (LiteLLM /
+    FakeGateway) instead of direct provider SDK calls.
+  - Integrated transcript linting and enrichment with the existing FastAPI
+    orchestrator, question gate, SpecPackage schema, and Postgres storage.
+  - Added transcript length bounds enforcement, retry handling, best-effort
+    enrichment error handling, and FakeGateway golden-transcript tests.
