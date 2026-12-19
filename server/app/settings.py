@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     allow_server_key: bool = True
     server_tenant_salt: str = "dev-salt"
     serverless_pipeline: bool = False
+    run_migrations_on_startup: bool = True
     allowed_hosts: str = ""
     allowed_origins: str = ""
 

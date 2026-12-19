@@ -1,10 +1,16 @@
 """FastAPI app: sessions, answers, revisions, SSE, exports (Phases 4-6)."""
 from __future__ import annotations
 
+# ruff: noqa: E402
 import json
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator, Literal
+
+_SERVER_DIR = str(Path(__file__).resolve().parents[1])
+if _SERVER_DIR not in sys.path:
+    sys.path.insert(0, _SERVER_DIR)
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
@@ -80,7 +86,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     app.state.ephemeral_keys = {}
     setup_logging(settings.log_level)
-    apply_migrations(settings.database_url)
+    if settings.run_migrations_on_startup:
+        apply_migrations(settings.database_url)
     app.state.pool = await open_pool(settings.database_url)
     app.state.gateway = build_gateway(settings)
     set_inprocess_app(app)
