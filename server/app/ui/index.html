@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=wp31">
+<link rel="stylesheet" href="styles.css?v=wp32">
 </head>
 <body>
 <div class="ambient-bg" aria-hidden="true"></div>
@@ -104,8 +104,8 @@
               <option value="openai/gpt-4o-mini">openai/gpt-4o-mini</option>
               <option value="anthropic/claude-3-5-haiku-latest">anthropic/claude-3-5-haiku-latest</option>
             </select>
-            <label class="byok-lbl" for="byok-key-input">API key (never persisted to server)</label>
-            <input id="byok-key-input" type="password" placeholder="AIza… / sk-… / gsk_…" autocomplete="off">
+            <label class="byok-lbl" for="byok-key-input">API key — Gemini (AQ. / AIza…) or Groq (gsk_…); never persisted to server</label>
+            <input id="byok-key-input" type="password" placeholder="AQ.… / AIza… / gsk_… / sk-…" autocomplete="off">
             <div class="byok-actions">
               <button type="button" id="byok-save" class="primary">Use key</button>
               <button type="button" id="byok-test" class="ghost">Test key</button>
@@ -493,6 +493,6 @@
     </main>
   </div>
 </div>
-<script src="app.js?v=wp31"></script>
+<script src="app.js?v=wp32"></script>
 </body>
 </html>

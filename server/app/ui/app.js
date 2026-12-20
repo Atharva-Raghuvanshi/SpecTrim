@@ -2473,7 +2473,7 @@ $("token-save").addEventListener("click", () => {
 function detectKeyProvider(apiKey) {
   const k = String(apiKey || "").trim();
   if (!k) return { label: "", model: null, ok: false };
-  if (k.startsWith("AIza")) return { label: "Gemini detected", model: "gemini/gemini-3.5-flash-lite", ok: true };
+  if (k.startsWith("AQ.") || k.startsWith("AIza")) return { label: "Gemini detected", model: "gemini/gemini-3.5-flash-lite", ok: true };
   if (k.startsWith("gsk_")) return { label: "Groq detected", model: "groq/llama-3.1-8b-instant", ok: true };
   if (k.startsWith("sk-ant-")) return { label: "Anthropic detected", model: "anthropic/claude-3-5-haiku-latest", ok: true };
   if (k.startsWith("sk-")) return { label: "OpenAI detected", model: "openai/gpt-4o-mini", ok: true };
@@ -2740,7 +2740,7 @@ async function runPlaygroundLive() {
   const model = pgInferModel(apiKey);
   if (!model) {
     if (st) {
-      st.textContent = "Unrecognized key format — use a Gemini AI Studio (AIza…), Groq (gsk_…), or choose a provider/model in BYOK key settings.";
+      st.textContent = "Unrecognized key format — use a Gemini (AQ. / AIza…), Groq (gsk_…), or choose a provider/model in BYOK key settings.";
     }
     return;
   }

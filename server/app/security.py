@@ -24,9 +24,9 @@ _RAW_SECRET_RE = re.compile(
     r"(AIza[0-9A-Za-z\-_.*]+|AQ\.[0-9A-Za-z\-_.*]+|sk-ant-[0-9A-Za-z\-_.*]+|sk-[0-9A-Za-z\-_.*]+|gsk_[0-9A-Za-z\-_.*]+)",
     re.I,
 )
-KNOWN_KEY_PREFIXES = ("AIza", "gsk_", "sk-ant-", "sk-")
+KNOWN_KEY_PREFIXES = ("AQ.", "AIza", "gsk_", "sk-ant-", "sk-")
 UNKNOWN_KEY_FORMAT_MSG = (
-    "Unrecognized key format — use a Gemini AI Studio (AIza...), "
+    "Unrecognized key format — use a Gemini (AQ. / AIza...), "
     "Groq (gsk_...), or explicit provider/model setting."
 )
 AUTH_REJECTED_MSG = (
