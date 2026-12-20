@@ -216,12 +216,19 @@ async def run_pipeline_job(ctx: PipelineContext, session_id: str) -> str:
     if status is State.queued:
         await _move(ctx, session_id, State.analyzing)
 
+    initial_events = await ctx.events.after(session_id, 0, limit=5)
+    single_round = any(
+        ev.get("type") == "session_created" and bool((ev.get("payload") or {}).get("single_round_questions"))
+        for ev in initial_events
+    )
+    round_max_q = 5 if single_round else ctx.max_questions
+
     lint: LintResult | None = None
     lint_gate = GateOutcome()
     analyzer_upstream: dict[str, str] = {}
     if is_transcript:
         lint, ih_lint, fresh = await _run_lint(ctx, session_id, idea)
-        lint_gate = gate_from_lint(lint, ctx.max_questions)
+        lint_gate = gate_from_lint(lint, round_max_q)
         if lint_gate.questions:
             await ctx.questions.upsert(session_id, [q.model_dump() for q in lint_gate.questions])
         if fresh:
@@ -233,7 +240,7 @@ async def run_pipeline_job(ctx: PipelineContext, session_id: str) -> str:
             })
         if await _pause_for_answers(ctx, session_id):
             return State.awaiting_user.value
-        idea = build_brief(idea, lint, await ctx.questions.answers_by_id(session_id), ctx.max_questions)
+        idea = build_brief(idea, lint, await ctx.questions.answers_by_id(session_id), round_max_q)
         analyzer_upstream = {"lint": ih_lint}
 
     ih_analyzer = _ih(ctx, "analyzer", analyzer_upstream, {"idea": idea})
@@ -247,9 +254,32 @@ async def run_pipeline_job(ctx: PipelineContext, session_id: str) -> str:
         ctx, session_id, "classifier", ih_classifier, lambda: run_classifier(ctx.gateway, analysis)
     )
     labels = ClassifierOutput.model_validate(classifier_out)
-    gate: GateOutcome = run_question_gate(analysis, labels.labels, max_questions=ctx.max_questions)
+    gate: GateOutcome = run_question_gate(analysis, labels.labels, max_questions=round_max_q)
     if lint is not None:
-        gate = merge_gate(lint_gate, gate)  # a second round only for what the lint round left open
+        if single_round:
+            from app.schemas.package import Assumption
+
+            # Single-round mode: never pause a second time after lint questions;
+            # convert any remaining analyzer gate questions into explicit Assumptions.
+            next_a = len(lint_gate.assumptions) + len(gate.assumptions) + 1
+            extra_assumptions = list(gate.assumptions)
+            for q in gate.questions:
+                extra_assumptions.append(
+                    Assumption(
+                        id=f"A{next_a}",
+                        text=q.text,
+                        rationale="Single-round mode: resolved with conservative smart default.",
+                        category=q.category,
+                        overridable=True,
+                    )
+                )
+                next_a += 1
+            gate = GateOutcome(
+                questions=[],
+                assumptions=[*lint_gate.assumptions, *extra_assumptions],
+            )
+        else:
+            gate = merge_gate(lint_gate, gate)  # a second round only for what the lint round left open
 
     if gate.questions:
         await ctx.questions.upsert(session_id, [q.model_dump() for q in gate.questions])

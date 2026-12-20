@@ -58,6 +58,7 @@ from app.ui_api import build_ui_router
 class CreateSession(BaseModel):
     idea: str = Field(min_length=1)
     input_type: Literal["idea", "transcript"] = "idea"
+    single_round_questions: bool = False
 
 
 class SpeechLintIn(BaseModel):
@@ -70,7 +71,9 @@ class AnswerItem(BaseModel):
 
 
 class AnswersIn(BaseModel):
-    answers: list[AnswerItem] = Field(min_length=1)
+    answers: list[AnswerItem] = Field(default_factory=list)
+    use_defaults: bool = False
+    skip_remaining: bool = False
 
 
 class RevisionIn(BaseModel):
@@ -251,10 +254,17 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
             SESSIONS_CREATED.inc()
             if body.input_type == "transcript":
                 get_logger("api").info("session_created", session_id=session_id, input_type="transcript")
-                event_payload = {"input_type": "transcript", "length": len(body.idea)}
+                event_payload: dict[str, object] = {
+                    "input_type": "transcript",
+                    "length": len(body.idea),
+                    "single_round_questions": body.single_round_questions,
+                }
             else:
                 get_logger("api").info("session_created", session_id=session_id)
-                event_payload = {"idea": body.idea[:200]}
+                event_payload = {
+                    "idea": body.idea[:200],
+                    "single_round_questions": body.single_round_questions,
+                }
             await r["events"].append(session_id, "session_created", event_payload)
             await r["jobs"].enqueue(session_id)
         session = await r["sessions"].get(session_id, tenant_id=tenant_id)
@@ -285,26 +295,46 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
 
     @app.post("/sessions/{session_id}/answers")
     async def post_answers(session_id: str, body: AnswersIn, request: Request) -> JSONResponse:
+        from app.security import validate_byok_model
+        from app.speech.readiness import YOU_DECIDE_ANSWER
+
+        skip_with_defaults = bool(body.use_defaults or body.skip_remaining)
+        if not body.answers and not skip_with_defaults:
+            raise HTTPException(
+                422, "answers must be non-empty unless use_defaults or skip_remaining is true"
+            )
+
         api_key, model_override, tenant_id = resolve_byok_context(
             request, route_kind="app", require_key_if_strict=False
         )
+        hdr_model_override = validate_byok_model(request.headers.get("x-model-override"))
+        eff_model = model_override or hdr_model_override
         r = repos(request)
         session = await r["sessions"].get(session_id, tenant_id=tenant_id)
         if session is None:
             raise HTTPException(404, "session not found")
         if session["status"] != "awaiting_user":
             raise HTTPException(409, f"cannot answer in state {session['status']}")
-        if api_key or model_override:
+        if api_key or eff_model:
             keys_map = getattr(request.app.state, "ephemeral_keys", {})
-            keys_map[session_id] = (api_key, model_override)
+            keys_map[session_id] = (api_key, eff_model)
         answered = 0
         for item in body.answers:
             if await r["questions"].answer(session_id, item.id, item.answer):
                 answered += 1
-        if answered == 0:
+        if skip_with_defaults:
+            unanswered = await r["questions"].list_unanswered(session_id)
+            for q in unanswered:
+                if await r["questions"].answer(session_id, q["id"], YOU_DECIDE_ANSWER):
+                    answered += 1
+        if answered == 0 and not skip_with_defaults:
             raise HTTPException(422, "no matching unanswered questions")
         remaining = await r["questions"].list_unanswered(session_id)
-        await r["events"].append(session_id, "answers_received", {"answered": answered})
+        await r["events"].append(
+            session_id,
+            "answers_received",
+            {"answered": answered, "used_defaults": skip_with_defaults},
+        )
         await r["jobs"].enqueue(session_id)  # worker moves awaiting_user -> analyzing
         return JSONResponse({"answered": answered, "remaining": len(remaining)})
 

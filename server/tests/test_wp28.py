@@ -22,8 +22,8 @@ def wp28_client(fake_gateway, db_pool):
 def test_wp28_ui_playground_served(wp28_client) -> None:
     resp = wp28_client.get("/ui/")
     assert resp.status_code == 200
-    assert "styles.css?v=wp28" in resp.text
-    assert "app.js?v=wp28" in resp.text
+    assert "styles.css?v=wp29" in resp.text
+    assert "app.js?v=wp29" in resp.text
     assert 'data-page="playground"' in resp.text
     assert 'id="page-playground"' in resp.text
     assert 'id="pg-optimize-btn"' in resp.text

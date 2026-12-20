@@ -66,11 +66,11 @@ else
   record "FAIL" "GET /ui redirect" "HTTP $code -> ${loc:-none}"
 fi
 
-# 4. GET /ui/ -> 200 HTML with ?v=wp28 & Cache-Control: no-cache
+# 4. GET /ui/ -> 200 HTML with ?v=wp29 & Cache-Control: no-cache
 code=$(curl -sS -D "$tmp_hdr" -o "$tmp_body" -w "%{http_code}" "$DEPLOY_URL/ui/" || echo "000")
 cc=$(grep -i '^cache-control:' "$tmp_hdr" | tr -d '\r' | tr '[:upper:]' '[:lower:]')
-if [[ "$code" == "200" ]] && grep -q 'styles.css?v=wp28' "$tmp_body" && grep -q 'app.js?v=wp28' "$tmp_body" && [[ "$cc" == *"no-cache"* ]]; then
-  record "PASS" "GET /ui/ HTML + cache-bust" "HTTP $code, ?v=wp28, no-cache"
+if [[ "$code" == "200" ]] && grep -q 'styles.css?v=wp29' "$tmp_body" && grep -q 'app.js?v=wp29' "$tmp_body" && [[ "$cc" == *"no-cache"* ]]; then
+  record "PASS" "GET /ui/ HTML + cache-bust" "HTTP $code, ?v=wp29, no-cache"
 else
   record "FAIL" "GET /ui/ HTML + cache-bust" "HTTP $code, cc='$cc'"
 fi

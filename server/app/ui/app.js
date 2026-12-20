@@ -771,6 +771,23 @@ function isEvalSession(s) {
   return evalPattern.test(idea) || evalPattern.test(sid);
 }
 
+function specDisplayTitle(idea, sid) {
+  const clean = String(idea || "").replace(/\s+/g, " ").trim();
+  if (!clean) return sid || "Untitled specification";
+  return clean.length > 55 ? clean.slice(0, 52).trimEnd() + "…" : clean;
+}
+
+function friendlyStatusBadge(status, failureReason) {
+  if (status === "ready") return `<span class="status-pill ready">Ready</span>`;
+  if (status === "awaiting_user") return `<span class="status-pill warn">Needs answers</span>`;
+  if (status === "failed") {
+    return `<span class="status-pill danger">Failed</span>` +
+      (failureReason ? `<div class="muted" style="font-size:11px;margin-top:2px">${escapeHtml(failureReason)}</div>` : "");
+  }
+  if (status === "cancelled") return `<span class="status-pill">Paused</span>`;
+  return `<span class="status-pill">Working…</span>`;
+}
+
 function renderSpecsList() {
   const list = $("specs-list");
   if (!list) return;
@@ -786,88 +803,60 @@ function renderSpecsList() {
   }
 
   if (!filtered.length) {
-    list.innerHTML = `<div class="muted">No matching sessions.</div>`;
+    list.innerHTML = `<div class="muted">No specifications yet. Click <strong>New spec</strong> to create one.</div>`;
     return;
   }
 
-  list.innerHTML = `<table><thead><tr><th>session</th><th>status</th><th>v</th><th>idea</th><th></th></tr></thead><tbody>` +
+  list.innerHTML = `<table><thead><tr><th>Specification</th><th>Status</th><th>Version</th><th></th></tr></thead><tbody>` +
     filtered.map((s) => {
-      let statusHtml = escapeHtml(s.status);
-      if (s.status === "failed") {
-        statusHtml = `<span style="color:var(--danger);font-weight:600">failed</span>` +
-          (s.failure_reason ? `<div class="muted" style="font-size:11px">${escapeHtml(s.failure_reason)}</div>` : "");
-      } else if (s.status === "awaiting_user") {
-        statusHtml = `<a href="#questions" data-answer="${escapeHtml(s.id)}" style="color:var(--warn);text-decoration:underline;cursor:pointer;font-weight:600">Needs your answer</a>`;
+      const title = specDisplayTitle(s.idea, s.id);
+      const badge = friendlyStatusBadge(s.status, s.failure_reason);
+      const hasVersion = s.current_version !== null && s.current_version !== undefined;
+      let actionHtml = "";
+      if (s.status === "awaiting_user") {
+        actionHtml = `<button class="primary" data-answer-btn="${escapeHtml(s.id)}">Answer questions</button>`;
+      } else if (hasVersion) {
+        actionHtml = `<button class="ghost" data-view="${escapeHtml(s.id)}">View</button>`;
+      } else if (s.status === "failed") {
+        actionHtml = `<span class="muted" style="font-size:12px">No version</span>`;
+      } else {
+        actionHtml = `<button class="ghost" data-resume-sse="${escapeHtml(s.id)}">Check progress</button>`;
       }
-      return `<tr><td><code>${escapeHtml(s.id)}</code></td><td>${statusHtml}</td>` +
-        `<td>${s.current_version ?? "-"}</td><td>${escapeHtml(s.idea)}</td>` +
-        `<td><button class="ghost" data-view="${escapeHtml(s.id)}">View</button></td></tr>`;
+      return `<tr>` +
+        `<td><div style="font-weight:600;color:var(--text-strong)">${escapeHtml(title)}</div>` +
+        `<div class="muted" style="font-size:11px"><code>${escapeHtml(s.id)}</code></div></td>` +
+        `<td>${badge}</td>` +
+        `<td>${hasVersion ? `v${escapeHtml(String(s.current_version))}` : "-"}</td>` +
+        `<td>${actionHtml}</td></tr>`;
     }).join("") +
     `</tbody></table>`;
 
   list.querySelectorAll("[data-view]").forEach((b) =>
     b.addEventListener("click", () => viewSpec(b.dataset.view)));
 
-  list.querySelectorAll("[data-answer]").forEach((a) =>
-    a.addEventListener("click", (e) => {
-      e.preventDefault();
-      openQuestionForm(a.dataset.answer);
+  list.querySelectorAll("[data-answer-btn]").forEach((b) =>
+    b.addEventListener("click", () => {
+      showPage("newspec");
+      location.hash = "newspec";
+      setNewSpecStep(2);
+      $("spec-progress").textContent = "Quick questions ready — answer below or skip with smart defaults.";
+      loadBlockingQuestions(b.dataset.answerBtn);
+    }));
+
+  list.querySelectorAll("[data-resume-sse]").forEach((b) =>
+    b.addEventListener("click", () => {
+      showPage("newspec");
+      location.hash = "newspec";
+      setNewSpecStep(1);
+      listenEvents(b.dataset.resumeSse);
     }));
 }
 
 async function openQuestionForm(sid) {
-  const modal = $("specs-questions-modal");
-  if (!modal) return;
-  modal.classList.remove("hidden");
-  modal.innerHTML = `<div class="skeleton"></div>`;
-  try {
-    const res = await api(`/sessions/${encodeURIComponent(sid)}/questions`);
-    const qs = res.questions || [];
-    if (!qs.length) {
-      modal.innerHTML = `<div class="muted">No unanswered questions for session ${escapeHtml(sid)}.</div>` +
-        `<button class="ghost" id="close-qmodal" style="margin-top:8px">Close</button>`;
-      $("close-qmodal").onclick = () => modal.classList.add("hidden");
-      return;
-    }
-    const formWrap = domEl("div");
-    formWrap.appendChild(domEl("h3", { style: "margin-top:0" }, `Questions for session ${sid}`));
-    qs.forEach((q) => {
-      const inp = domEl("input", { "data-q": q.id, placeholder: "Your answer…" });
-      const ydBtn = domEl("button", { type: "button", class: "ghost", "data-you-decide": q.id }, "You decide");
-      ydBtn.addEventListener("click", () => { inp.value = YOU_DECIDE_ANSWER; inp.focus(); });
-      formWrap.appendChild(domEl("div", { class: "q-row" },
-        domEl("label", {}, `${q.id}: ${q.text}`),
-        inp,
-        ydBtn,
-      ));
-    });
-    const sendBtn = domEl("button", { type: "button", class: "primary", id: "submit-spec-answers" }, "Send answers");
-    const cancelBtn = domEl("button", { type: "button", class: "ghost", id: "cancel-spec-answers" }, "Cancel");
-    formWrap.appendChild(domEl("div", { class: "row", style: "margin-top:12px" }, sendBtn, cancelBtn));
-    modal.replaceChildren(formWrap);
-
-    cancelBtn.onclick = () => modal.classList.add("hidden");
-    sendBtn.onclick = async () => {
-      const answers = [...modal.querySelectorAll("[data-q]")]
-        .map((inp) => ({ id: inp.dataset.q, answer: inp.value.trim() }))
-        .filter((a) => a.answer);
-      if (!answers.length) return;
-      const resp = await fetch(`/sessions/${encodeURIComponent(sid)}/answers`, {
-        method: "POST", headers: { "Content-Type": "application/json", ...headers() },
-        body: JSON.stringify({ answers }),
-      });
-      if (!resp.ok) {
-        showError(`Submit answers failed (${resp.status})`);
-        return;
-      }
-      modal.classList.add("hidden");
-      await refreshSpecs();
-    };
-  } catch (err) {
-    modal.innerHTML = `<div class="muted">Failed to load questions: ${escapeHtml(err.message)}</div>` +
-      `<button class="ghost" id="close-qmodal" style="margin-top:8px">Close</button>`;
-    $("close-qmodal").onclick = () => modal.classList.add("hidden");
-  }
+  showPage("newspec");
+  location.hash = "newspec";
+  setNewSpecStep(2);
+  await loadBlockingQuestions(sid);
 }
 
 async function refreshSpecs() {
@@ -880,36 +869,52 @@ async function refreshSpecs() {
 
 async function viewSpec(sid) {
   try {
-    const d = await api("/ui/api/sessions/" + encodeURIComponent(sid));
+    const r = await fetch("/ui/api/sessions/" + encodeURIComponent(sid), { headers: headers() });
+    if (r.status === 404) {
+      const v = $("spec-viewer");
+      if (v) {
+        v.classList.remove("hidden");
+        const box = domEl("div", { class: "card" },
+          domEl("h2", { style: "margin-top:0" }, "No specification yet"),
+          domEl("p", { class: "muted" }, "No specification yet — answer the quick questions first or wait for generation to finish."),
+        );
+        const ansBtn = domEl("button", { type: "button", class: "primary" }, "Answer questions");
+        ansBtn.addEventListener("click", () => openQuestionForm(sid));
+        box.appendChild(ansBtn);
+        v.replaceChildren(box);
+      }
+      return;
+    }
+    if (!r.ok) throw new Error(`${r.status}`);
+    const d = await r.json();
     state.specCache[sid] = d;
     const v = $("spec-viewer");
     v.classList.remove("hidden");
     const hasSpeech = Boolean(d.speech && typeof d.speech === "object");
     const hasSpecMd = Boolean(hasSpeech && typeof d.speech.spec_markdown === "string" && d.speech.spec_markdown.trim());
-    const tabs = [];
+    const primaryTabs = [];
     if (hasSpecMd) {
-      tabs.push({ id: "specification", label: "Specification" });
+      primaryTabs.push({ id: "specification", label: "Specification" });
     } else {
-      tabs.push({ id: "master_spec", label: "Master spec" });
+      primaryTabs.push({ id: "master_spec", label: "Master spec" });
     }
     if (hasSpeech) {
-      tabs.push(
+      primaryTabs.push(
         { id: "bdd_tests", label: "Test cases" },
         { id: "diagrams", label: "Diagrams" },
-        { id: "build_pack", label: "Build pack" },
       );
     }
-    tabs.push(
+    const devTabs = [];
+    if (hasSpeech) devTabs.push({ id: "build_pack", label: "Build pack" });
+    devTabs.push(
       { id: "contract", label: "Contract" },
       { id: "sub_specs", label: "Sub-specs" },
       { id: "assumptions", label: "Assumptions" },
     );
-    if (hasSpecMd) {
-      tabs.push({ id: "master_spec", label: "Master spec" });
-    }
+    if (hasSpecMd) devTabs.push({ id: "master_spec", label: "Master spec" });
 
     const card = domEl("div", { class: "card" });
-    card.appendChild(domEl("h2", {}, `Session ${sid} — v${d.version} (${d.status})`));
+    card.appendChild(domEl("h2", {}, `${specDisplayTitle(d.master_spec?.summary, sid)} — v${d.version}`));
     const warnings = (d.validation && Array.isArray(d.validation.warnings)) ? d.validation.warnings : [];
     if (warnings.length) {
       const warnBox = domEl("div", { class: "spec-warning-banner" },
@@ -919,20 +924,28 @@ async function viewSpec(sid) {
       card.appendChild(warnBox);
     }
 
-    const tabRow = domEl("div", { class: "row spec-tabs" });
-    tabs.forEach((t) => {
+    const tabRow = domEl("div", { class: "row spec-tabs", style: "align-items:center" });
+    const makeTabBtn = (t) => {
       const btn = domEl("button", { type: "button", class: "ghost spec-tab-btn", "data-tab": t.id }, t.label);
       btn.addEventListener("click", () => {
         tabRow.querySelectorAll(".spec-tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
         renderSpecTab(sid, t.id);
       });
-      tabRow.appendChild(btn);
-    });
-    tabRow.appendChild(domEl("a", {
+      return btn;
+    };
+    primaryTabs.forEach((t) => tabRow.appendChild(makeTabBtn(t)));
+
+    const devGroup = domEl("div", { class: "spec-dev-group" },
+      domEl("span", { class: "spec-dev-label" }, "For developers"),
+    );
+    devTabs.forEach((t) => devGroup.appendChild(makeTabBtn(t)));
+    devGroup.appendChild(domEl("a", {
       class: "ghost",
       href: `/sessions/${encodeURIComponent(sid)}/export?format=openapi`,
       target: "_blank", rel: "noopener",
     }, "openapi.yaml"));
+    tabRow.appendChild(devGroup);
+
     card.appendChild(tabRow);
     card.appendChild(domEl("div", { id: "tab-body" }));
     card.appendChild(domEl("div", { class: "muted", id: "diff-line" }));
@@ -1671,13 +1684,16 @@ function newTranscriptSpec() {
     showLintError(`Transcript must be between ${TRANSCRIPT_MIN_CHARS} and ${num(TRANSCRIPT_MAX_CHARS)} characters (got ${num(st.length)}).`);
     return;
   }
+  const btn = $("create-transcript-spec");
+  if (btn) btn.disabled = true;
   const idemEl = $("transcript-idem-input");
   const idem = (idemEl && idemEl.value.trim()) || "ui-tr-" + Date.now();
-  $("spec-progress").textContent = "creating transcript session…";
+  setNewSpecStep(1);
+  $("spec-progress").textContent = "Starting up…";
   fetch("/sessions", {
     method: "POST",
     headers: { "Content-Type": "application/json", "Idempotency-Key": idem, ...headers() },
-    body: JSON.stringify({ idea: transcript, input_type: "transcript" }),
+    body: JSON.stringify({ idea: transcript, input_type: "transcript", single_round_questions: true }),
   }).then(async (r) => {
     const body = await r.json().catch(() => ({}));
     if (!r.ok) {
@@ -1685,9 +1701,10 @@ function newTranscriptSpec() {
     }
     return body;
   }).then((s) => {
-    $("spec-progress").textContent = "session " + s.id + " (" + s.status + ")";
+    $("spec-progress").textContent = "Reading your idea and checking for missing details…";
     listenEvents(s.id);
-  }).catch((e) => showLintError("Create transcript session failed: " + e.message));
+  }).catch((e) => showLintError("Create transcript session failed: " + e.message))
+    .finally(() => { if (btn) btn.disabled = false; });
 }
 
 function renderBddTestsTab(el, speech) {
@@ -1866,16 +1883,62 @@ function renderBuildPackTab(el, speech) {
 
 /* ---------- new spec ---------- */
 let sse = null;
+
+function setNewSpecStep(stepNum) {
+  const stepper = $("newspec-stepper");
+  if (!stepper) return;
+  stepper.querySelectorAll(".step-item").forEach((el) => {
+    const n = Number(el.dataset.step || 1);
+    el.classList.toggle("active", n === stepNum);
+    el.classList.toggle("done", n < stepNum);
+  });
+}
+
+function friendlyPipelineLabel(evType, payload) {
+  if (evType === "session_created") return "Starting up…";
+  if (evType === "lint_completed") return "Checking for missing details…";
+  if (evType === "answers_received") return "Got your answers — writing your specification…";
+  if (evType === "version_created") return "Your specification is ready!";
+  if (evType === "state_changed" && payload) {
+    const to = payload.to;
+    if (to === "queued") return "Starting up…";
+    if (to === "analyzing") return "Reading your idea and checking for missing details…";
+    if (to === "awaiting_user") return "Quick questions ready — answer below or skip with smart defaults.";
+    if (to === "drafting") return "Writing your specification…";
+    if (to === "validating") return "Drawing diagrams and checking consistency…";
+    if (to === "revising") return "Updating your specification…";
+    if (to === "ready") return "Your specification is ready!";
+    if (to === "failed") return "Something went wrong while generating. Check Specs for details.";
+  }
+  return "Working on your specification…";
+}
+
+function parseQuestionOptions(rawText) {
+  const text = String(rawText || "");
+  const m = /^(.*?)\s+Options:\s+(.+)$/.exec(text);
+  if (!m) return { prompt: text, options: [] };
+  const opts = m[2].split("|").map((s) => s.trim()).filter(Boolean);
+  return { prompt: m[1].trim(), options: opts };
+}
+
 function newSpec() {
   const idea = $("idea-input").value.trim();
-  if (!idea) { showError("Enter an idea first."); return; }
+  if (!idea) { showError("Describe what you want to build first."); return; }
+  const btn = $("create-spec");
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
   const readyBox = $("spec-ready-actions");
   if (readyBox) readyBox.classList.add("hidden");
+  const qBox = $("questions-box");
+  if (qBox) qBox.classList.add("hidden");
+  setNewSpecStep(1);
+  $("spec-progress").textContent = "Starting up…";
   const idem = $("idem-input").value.trim() || "ui-" + Date.now();
+  const inputType = idea.length >= TRANSCRIPT_MIN_CHARS ? "transcript" : "idea";
   fetch("/sessions", {
     method: "POST",
     headers: { "Content-Type": "application/json", "Idempotency-Key": idem, ...headers() },
-    body: JSON.stringify({ idea }),
+    body: JSON.stringify({ idea, input_type: inputType, single_round_questions: true }),
   }).then(async (r) => {
     const body = await r.json().catch(() => ({}));
     if (!r.ok) {
@@ -1884,47 +1947,117 @@ function newSpec() {
     return body;
   }).then((s) => {
     clearError();
-    $("spec-progress").textContent = "session " + s.id + " (" + s.status + ")";
+    $("spec-progress").textContent = "Reading your idea and checking for missing details…";
     listenEvents(s.id);
-  }).catch((e) => showError("Create failed: " + e.message));
+  }).catch((e) => {
+    showError("Could not start specification: " + e.message);
+    $("spec-progress").textContent = "Ready when you are.";
+  }).finally(() => {
+    if (btn) btn.disabled = false;
+  });
 }
 
-function loadBlockingQuestions(sid) {
-  fetch(`/sessions/${encodeURIComponent(sid)}/questions`, { headers: headers() })
-    .then((r) => r.json()).then((q) => {
-      if (!(q.questions || []).length) return;
-      const box = $("questions-box");
-      if (!box) return;
-      box.classList.remove("hidden");
-      const wrap = domEl("div");
-      wrap.appendChild(domEl("h3", {}, "Blocking questions"));
-      q.questions.forEach((qq) => {
-        const inp = domEl("input", { "data-q": qq.id, placeholder: "your answer" });
-        const ydBtn = domEl("button", { type: "button", class: "ghost", "data-you-decide": qq.id }, "You decide");
-        ydBtn.addEventListener("click", () => { inp.value = YOU_DECIDE_ANSWER; inp.focus(); });
-        wrap.appendChild(domEl("div", { class: "q-row" },
-          domEl("label", {}, `${qq.id}: ${qq.text}`),
-          inp,
-          ydBtn,
-        ));
+async function submitQuickAnswers(sid, answers, { useDefaults = false, skipRemaining = false } = {}) {
+  const box = $("questions-box");
+  const errEl = box ? box.querySelector(".q-submit-error") : null;
+  if (errEl) errEl.classList.add("hidden");
+  const btns = box ? [...box.querySelectorAll("button.q-action-btn")] : [];
+  btns.forEach((b) => { b.disabled = true; });
+  try {
+    const resp = await fetch(`/sessions/${encodeURIComponent(sid)}/answers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers() },
+      body: JSON.stringify({ answers, use_defaults: useDefaults, skip_remaining: skipRemaining }),
+    });
+    const body = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const msg = resp.status === 401
+        ? authHint("session")
+        : (typeof body.detail === "string" ? body.detail : `Could not submit answers (HTTP ${resp.status}).`);
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.classList.remove("hidden");
+      } else {
+        showError(msg);
+      }
+      return;
+    }
+    if (box) box.classList.add("hidden");
+    setNewSpecStep(3);
+    $("spec-progress").textContent = "Writing your specification…";
+    listenEvents(sid);
+  } catch (e) {
+    const msg = "Could not reach the server to submit your answers: " + (e && e.message ? e.message : "network error");
+    if (errEl) {
+      errEl.textContent = msg;
+      errEl.classList.remove("hidden");
+    } else {
+      showError(msg);
+    }
+  } finally {
+    btns.forEach((b) => { b.disabled = false; });
+  }
+}
+
+async function loadBlockingQuestions(sid) {
+  try {
+    const r = await fetch(`/sessions/${encodeURIComponent(sid)}/questions`, { headers: headers() });
+    if (!r.ok) return;
+    const q = await r.json();
+    const qs = q.questions || [];
+    if (!qs.length) return;
+    const box = $("questions-box");
+    if (!box) return;
+    setNewSpecStep(2);
+    box.classList.remove("hidden");
+    const wrap = domEl("div", { style: "margin-top:14px" });
+    wrap.appendChild(domEl("h3", { style: "margin-bottom:4px" }, "Quick questions"));
+    wrap.appendChild(domEl("p", { class: "muted", style: "margin-top:0;font-size:13px" },
+      "Pick an option or type a short answer — or skip and let SpecTrim choose conservative defaults."));
+
+    qs.forEach((qq) => {
+      const { prompt, options } = parseQuestionOptions(qq.text);
+      const card = domEl("div", { class: "q-card" });
+      card.appendChild(domEl("div", { class: "q-card-title" }, prompt));
+      const inp = domEl("input", { "data-q": qq.id, placeholder: "Optional short answer…" });
+
+      const chipsRow = domEl("div", { class: "q-chips" });
+      options.forEach((opt) => {
+        const chip = domEl("button", { type: "button", class: "ghost q-chip" }, opt);
+        chip.addEventListener("click", () => {
+          inp.value = opt;
+          chipsRow.querySelectorAll(".q-chip").forEach((c) => c.classList.toggle("selected", c === chip));
+        });
+        chipsRow.appendChild(chip);
       });
-      const sendBtn = domEl("button", { type: "button", class: "primary", id: "send-answers" }, "Send answers");
-      sendBtn.onclick = () => {
-        const answers = [...box.querySelectorAll("[data-q]")]
-          .map((inp) => ({ id: inp.dataset.q, answer: inp.value.trim() }))
-          .filter((a) => a.answer);
-        if (!answers.length) return;
-        fetch(`/sessions/${encodeURIComponent(sid)}/answers`, {
-          method: "POST", headers: { "Content-Type": "application/json", ...headers() },
-          body: JSON.stringify({ answers }),
-        }).then((r) => r.json()).then(() => {
-          box.classList.add("hidden");
-          listenEvents(sid);
-        }).catch((e) => showError("Send answers failed: " + e.message));
-      };
-      wrap.appendChild(sendBtn);
-      box.replaceChildren(wrap);
-    }).catch(() => {});
+      const defaultChip = domEl("button", { type: "button", class: "ghost q-chip", "data-you-decide": qq.id },
+        "Not sure — pick the best default");
+      defaultChip.addEventListener("click", () => {
+        inp.value = YOU_DECIDE_ANSWER;
+        chipsRow.querySelectorAll(".q-chip").forEach((c) => c.classList.toggle("selected", c === defaultChip));
+      });
+      chipsRow.appendChild(defaultChip);
+      card.appendChild(chipsRow);
+      card.appendChild(inp);
+      wrap.appendChild(card);
+    });
+
+    const errBanner = domEl("div", { class: "banner error hidden q-submit-error", role: "alert" });
+    wrap.appendChild(errBanner);
+
+    const sendBtn = domEl("button", { type: "button", class: "primary q-action-btn", id: "send-answers" }, "Generate my spec");
+    sendBtn.onclick = () => {
+      const answers = [...box.querySelectorAll("[data-q]")]
+        .map((inp) => ({ id: inp.dataset.q, answer: inp.value.trim() }))
+        .filter((a) => a.answer);
+      submitQuickAnswers(sid, answers, { skipRemaining: true });
+    };
+    const skipBtn = domEl("button", { type: "button", class: "ghost q-action-btn", id: "skip-answers" }, "Skip & use smart defaults");
+    skipBtn.onclick = () => submitQuickAnswers(sid, [], { useDefaults: true, skipRemaining: true });
+
+    wrap.appendChild(domEl("div", { class: "row", style: "margin-top:12px" }, sendBtn, skipBtn));
+    box.replaceChildren(wrap);
+  } catch (_) { /* ignore transient poll errors */ }
 }
 
 function listenEvents(sid) {
@@ -1937,18 +2070,23 @@ function listenEvents(sid) {
   const handleEvent = (evId, rawData) => {
     if (evId) sessionStorage.setItem(lastSeqKey, evId);
     const data = JSON.parse(rawData);
-    $("spec-progress").textContent =
-      `last event: ${data.type} (seq ${evId || "?"})`;
+    $("spec-progress").textContent = friendlyPipelineLabel(data.type, data.payload);
     if (data.type === "state_changed" && data.payload && data.payload.to === "awaiting_user") {
+      setNewSpecStep(2);
       loadBlockingQuestions(sid);
     }
+    if (data.type === "state_changed" && data.payload && (data.payload.to === "drafting" || data.payload.to === "validating")) {
+      setNewSpecStep(3);
+    }
     if (data.type === "error" || (data.type === "state_changed" && data.payload && data.payload.to === "failed")) {
-      $("spec-progress").textContent = "failed: check Specs view for details";
+      $("spec-progress").textContent = "Something went wrong while generating. Check Specs for details.";
       if (sse) sse.close();
       if (window.__sseAbort) window.__sseAbort.abort();
+      refreshSpecs();
     }
     if (data.type === "version_created") {
-      $("spec-progress").textContent = "ready: version " + data.payload.version + " created";
+      setNewSpecStep(3);
+      $("spec-progress").textContent = "Your specification is ready!";
       if (sse) sse.close();
       if (window.__sseAbort) window.__sseAbort.abort();
       const readyBox = $("spec-ready-actions");
@@ -1962,6 +2100,7 @@ function listenEvents(sid) {
         readyBox.replaceChildren(viewBtn);
         readyBox.classList.remove("hidden");
       }
+      refreshSpecs();
       showPage("specs");
       location.hash = "specs";
       viewSpec(sid);
@@ -1973,7 +2112,7 @@ function listenEvents(sid) {
     const hdrs = { ...headers() };
     const lastId = sessionStorage.getItem(lastSeqKey);
     if (lastId && lastId !== "0") hdrs["Last-Event-ID"] = lastId;
-    $("spec-progress").textContent = "streaming events…";
+    $("spec-progress").textContent = "Reading your idea and checking for missing details…";
     fetch("/sessions/" + encodeURIComponent(sid) + "/events", { headers: hdrs, signal: ctrl.signal })
       .then(async (resp) => {
         if (!resp.ok || !resp.body) throw new Error(`HTTP ${resp.status}`);
@@ -2474,20 +2613,13 @@ if ($("fill-sample-idea")) {
 }
 if ($("idea-input")) {
   $("idea-input").addEventListener("input", () => {
-    const hint = $("idea-transcript-hint");
-    if (!hint) return;
+    const note = $("idea-length-note");
+    if (!note) return;
     const len = $("idea-input").value.trim().length;
-    hint.classList.toggle("hidden", len < TRANSCRIPT_MIN_CHARS);
-  });
-}
-if ($("switch-to-transcript-btn")) {
-  $("switch-to-transcript-btn").addEventListener("click", () => {
-    const ideaEl = $("idea-input");
-    const trEl = $("transcript-input");
-    if (ideaEl && trEl) {
-      trEl.value = ideaEl.value;
-      if (typeof updateTranscriptStats === "function") updateTranscriptStats();
+    if (len >= TRANSCRIPT_MIN_CHARS) {
+      note.textContent = "Full 12-section Specification, Test cases, and Diagrams enabled.";
+    } else {
+      note.textContent = "Tip: Add at least 80 characters (a couple of sentences) to unlock the full 12-section Engineering Specification, Test cases, and Diagrams.";
     }
-    if (typeof setNewSpecInputMode === "function") setNewSpecInputMode("transcript");
   });
 }
