@@ -32,9 +32,20 @@ async function api(path) {
   return r.json();
 }
 function copyText(id) {
-  navigator.clipboard.writeText($(id).textContent.trim()).then(() => {
-    const b = document.querySelector('[data-copy="' + id + '"]');
-    if (b) { b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 900); }
+  const target = $(id);
+  const raw = target && target.dataset && target.dataset.copyValue != null
+    ? target.dataset.copyValue
+    : (target ? target.textContent.trim() : "");
+  const btn = document.querySelector('[data-copy="' + id + '"]');
+  const origNodes = btn ? [...btn.childNodes].map((n) => n.cloneNode(true)) : null;
+  navigator.clipboard.writeText(raw).then(() => {
+    if (btn) {
+      btn.textContent = "Copied";
+      setTimeout(() => {
+        if (origNodes) btn.replaceChildren(...origNodes);
+        else btn.textContent = "Copy";
+      }, 900);
+    }
   });
 }
 function showError(msg) {
@@ -183,8 +194,17 @@ function fmtCompact(n) {
 
 function shortBucketLabel(iso, range) {
   if (!iso) return "";
-  if (range === "7d") return iso.slice(5, 10) + " " + iso.slice(11, 13) + "h";
-  return iso.slice(11, 16);
+  const d = new Date(iso);
+  if (!Number.isNaN(d.getTime())) {
+    if (range === "7d") {
+      const md = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      const hm = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+      return `${md} ${hm}`;
+    }
+    return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+  }
+  if (range === "7d") return iso.slice(5, 10) + " " + iso.slice(11, 13) + "h UTC";
+  return iso.slice(11, 16) + " UTC";
 }
 
 function renderSeriesPlot(container, series, labels, opts = {}) {
@@ -197,7 +217,7 @@ function renderSeriesPlot(container, series, labels, opts = {}) {
     return;
   }
   const rawMax = Math.max(...series.flatMap((s) => s.values.map((v) => Math.max(0, Number(v || 0)))), 0);
-  const max = rawMax > 0 ? Math.ceil(rawMax * 1.15) : 1;
+  const max = opts.yMax != null ? Number(opts.yMax) : (rawMax > 0 ? Math.ceil(rawMax * 1.15) : 1);
   const mid = max / 2;
 
   const yAxis = domEl("div", { class: "plot-yaxis" },
@@ -322,14 +342,14 @@ function renderSeriesPlot(container, series, labels, opts = {}) {
 }
 
 const PASS_DESCRIPTIONS = {
-  P1: "Whitespace & boilerplate normalization",
-  P2: "System prompt deduplication",
-  P3: "Redundant context trimming",
+  P1: "Cache-aware prefix assembly",
+  P2: "Spec-as-context substitution",
+  P3: "BM25-lite context file hints",
   P4: "Tool / log output compaction",
-  P5: "JSON schema & trace minification",
-  P6: "Multi-turn history condensation",
-  P7: "Code diff / repeat block collapse",
-  P8: "Instruction compression",
+  P5: "Multi-turn history compaction",
+  P6: "Search/replace edit enforcement",
+  P7: "Output controls & style line",
+  P8: "Cheap-first model routing",
   P9: "Exact-match response cache",
 };
 
@@ -461,9 +481,14 @@ function renderSavedHero(s) {
   const pctNum = Math.abs(Number(s.tokens_saved_pct_est || 0));
   const pctStr = pctNum + "%";
   const val = neg ? num(-sv) + ` (+${pctStr} increase)` : num(sv) + ` (${pctStr})`;
-  const textNode = [...lblEl.childNodes].find((n) => n.nodeType === 3);
-  if (textNode) textNode.textContent = " " + label;
-  else lblEl.appendChild(document.createTextNode(label));
+  const lblTextEl = $("saved-hero-label-text");
+  if (lblTextEl) {
+    lblTextEl.textContent = label;
+  } else {
+    const textNode = [...lblEl.childNodes].reverse().find((n) => n.nodeType === 3 && n.textContent.trim());
+    if (textNode) textNode.textContent = " " + label;
+    else lblEl.appendChild(document.createTextNode(label));
+  }
   lblEl.title = "baseline is an estimate from chars/4 of the original prompt";
 
   const microBar = domEl("div", { class: "saved-micro-track", title: `${pctStr} vs baseline estimate` },
@@ -742,18 +767,21 @@ function renderCharts(series, passes, reqs, summary) {
     { label: "baseline-est (prompt)", values: base, color: "var(--series-a)", gradient: "linear-gradient(180deg, var(--series-a) 0%, var(--series-a-end) 100%)", area: true },
     { label: "actual (prompt)", values: act, color: "var(--series-b)", gradient: "linear-gradient(180deg, var(--series-b) 0%, var(--series-b-end) 100%)" },
   ], labels, { id: "tok", height: 185, range: summary && summary.range });
-  $("fb-tokens").textContent = pts.length
-    ? "Fallback: " + pts.map((p) => `${shortBucketLabel(p.bucket, summary?.range)} b=${p.prompt_tokens_baseline_est ?? p.tokens_baseline_est} a=${p.prompt_tokens_actual ?? p.tokens_actual}`).join("; ")
+  const fbTokensText = pts.length
+    ? "Baseline-est vs actual tokens: " + pts.map((p) => `${shortBucketLabel(p.bucket, summary?.range)} baseline=${p.prompt_tokens_baseline_est ?? p.tokens_baseline_est} actual=${p.prompt_tokens_actual ?? p.tokens_actual}`).join("; ")
     : "No data in range.";
+  $("fb-tokens").textContent = fbTokensText;
+  const tokChartEl = $("chart-tokens");
+  if (tokChartEl) tokChartEl.setAttribute("aria-label", fbTokensText);
 
   renderPassesBars($("chart-passes"), passes.passes || []);
-  $("fb-passes").textContent = (passes.passes || []).map((p) => `${p.pass}: ${p.tokens_saved_est}`).join("; ") || "No data.";
+  $("fb-passes").textContent = (passes.passes || []).map((p) => `${p.pass}: ${num(p.tokens_saved_est)}`).join("; ") || "No data.";
 
   const cachePts = pts.map((p) => (p.requests ? Math.round((1000 * p.cache_hits) / p.requests) / 10 : 0));
   renderHtmlLegend($("legend-cache"), [{ label: "cache hit %", color: "var(--series-b)" }]);
   renderSeriesPlot($("chart-cache"), [
     { label: "cache hit %", values: cachePts, color: "var(--series-b)", gradient: "linear-gradient(180deg, var(--series-b) 0%, var(--series-b-end) 100%)", area: true },
-  ], labels, { id: "cache", height: 145, unit: "%", range: summary && summary.range });
+  ], labels, { id: "cache", height: 145, unit: "%", yMax: 100, range: summary && summary.range });
   $("fb-cache").textContent = pts.length
     ? "avg " + (cachePts.reduce((a, b) => a + b, 0) / cachePts.length).toFixed(1) + "%"
     : "No data.";
@@ -886,9 +914,55 @@ function renderBench(b) {
     el.innerHTML = `<span class="muted">NOT MEASURED — no benchmark result files found yet.</span>`;
     return;
   }
+  const blocks = [];
+  const pp = b.proxy_proof;
+  if (pp && pp.live && Array.isArray(pp.live.presets)) {
+    const liveRows = pp.live.presets.map((p) =>
+      `<tr><td>${escapeHtml(p.name)}</td><td class="tabular">${num(p.unopt_prompt)}</td>` +
+      `<td class="tabular">${num(p.opt_prompt)}</td><td class="tabular">${num(p.saved)}</td>` +
+      `<td class="tabular"><strong>${Number(p.saved_pct).toFixed(1)}%</strong></td>` +
+      `<td>${(p.passes || []).map((x) => `<span class="pass-chip">${escapeHtml(x)}</span>`).join("")}</td>` +
+      `<td class="tabular">${p.p9_hit ? `Yes (${num(p.p9_hit_ms)} ms)` : "No"}</td>` +
+      `<td class="tabular">${num(p.opt_rtt_ms)} ms</td></tr>`).join("");
+    const lt = pp.live.total || {};
+    const totalRow = `<tr style="font-weight:700;background:var(--bg2)"><td>TOTAL (3 presets)</td>` +
+      `<td class="tabular">${num(lt.unopt_prompt)}</td><td class="tabular">${num(lt.opt_prompt)}</td>` +
+      `<td class="tabular">${num(lt.saved)}</td><td class="tabular">${Number(lt.saved_pct || 0).toFixed(1)}%</td>` +
+      `<td>P4–P7</td><td>—</td><td>—</td></tr>`;
+    blocks.push(
+      `<p class="muted" style="margin:6px 0 8px">Live actual-to-actual run (${escapeHtml(pp.date || "")}) — ` +
+      `model: <code>${escapeHtml(pp.model || "")}</code>, target: <code>${escapeHtml(pp.target || "")}</code></p>` +
+      `<div class="table-scroll"><table><thead><tr><th>Preset</th><th>Unopt</th><th>Opt</th><th>Saved</th>` +
+      `<th>% Saved</th><th>Passes</th><th>P9 hit check*</th><th>Opt RTT</th></tr></thead>` +
+      `<tbody>${liveRows}${totalRow}</tbody></table></div>` +
+      `<p class="muted" style="font-size:11.5px;margin:6px 0 12px">*${escapeHtml(lt.p9_note || "P9 checks separate from TOTAL.")}</p>`,
+    );
+    if (pp.key_free_baseline && Array.isArray(pp.key_free_baseline.presets)) {
+      const kfRows = pp.key_free_baseline.presets.map((p) =>
+        `<tr><td>${escapeHtml(p.name)}</td><td class="tabular">${num(p.before_est)}</td>` +
+        `<td class="tabular">${num(p.after_est)}</td><td class="tabular">${num(p.saved_est)}</td>` +
+        `<td class="tabular"><strong>${Number(p.saved_pct).toFixed(1)}%</strong></td>` +
+        `<td>${(p.passes || []).map((x) => `<span class="pass-chip">${escapeHtml(x)}</span>`).join("")}</td></tr>`).join("");
+      const kt = pp.key_free_baseline.total || {};
+      const kfTotal = `<tr style="font-weight:700;background:var(--bg2)"><td>TOTAL</td>` +
+        `<td class="tabular">${num(kt.before_est)}</td><td class="tabular">${num(kt.after_est)}</td>` +
+        `<td class="tabular">${num(kt.saved_est)}</td><td class="tabular">${Number(kt.saved_pct || 0).toFixed(1)}%</td>` +
+        `<td>P4–P7</td></tr>`;
+      blocks.push(
+        `<p class="muted" style="margin:6px 0 8px">Key-free baseline (<code>${escapeHtml(pp.key_free_baseline.endpoint || "POST /v1/optimize")}</code>) — ` +
+        `${escapeHtml(pp.key_free_baseline.method || "chars/4 estimate")}</p>` +
+        `<div class="table-scroll"><table><thead><tr><th>Preset</th><th>Before (est)</th><th>After (est)</th>` +
+        `<th>Saved (est)</th><th>% Saved</th><th>Passes</th></tr></thead>` +
+        `<tbody>${kfRows}${kfTotal}</tbody></table></div>`,
+      );
+    }
+    if (pp.scope_note) {
+      blocks.push(`<p class="muted" style="font-size:11.5px;margin:8px 0 4px"><strong>Scope note:</strong> ${escapeHtml(pp.scope_note)}</p>`);
+    }
+  }
   const one = (exp) => {
     const d = b[exp];
-    if (!d || !d.summary) return `<p class="muted">${exp.toUpperCase()}: NOT MEASURED</p>`;
+    if (!d || !d.summary) return "";
     const p = d.paired;
     const pairedHtml = p && p.paired_n
       ? `<p class="muted">Paired (all modes completed): n=${p.paired_n}, ` +
@@ -901,9 +975,9 @@ function renderBench(b) {
     const rows = Object.entries(d.summary).map(([cfg, s]) =>
       `<tr><td>${escapeHtml(cfg)}</td><td>${s.n}</td><td>${(100 * s.pass_rate).toFixed(1)}%</td>` +
       `<td>${num(s.tokens_in_avg)}</td><td>${num(s.tokens_out_avg)}</td><td>${s.iterations_avg}</td></tr>`);
-    return `<p>${exp.toUpperCase()} — model: <code>${escapeHtml(d.builder_model || "")}</code>, cells: ${d.n_cells}</p>
-      <table><thead><tr><th>config</th><th>n</th><th>pass rate</th><th>tokens in avg</th><th>tokens out avg</th><th>iterations</th></tr></thead>
-      <tbody>${rows.join("")}</tbody></table>${pairedHtml}`;
+    return `<p>${exp.toUpperCase()} — model: <code>${escapeHtml(d.builder_model || "")}</code>, cells: ${d.n_cells}</p>` +
+      `<div class="table-scroll"><table><thead><tr><th>config</th><th>n</th><th>pass rate</th><th>tokens in avg</th><th>tokens out avg</th><th>iterations</th></tr></thead>` +
+      `<tbody>${rows.join("")}</tbody></table></div>${pairedHtml}`;
   };
   let warning = "";
   const e4 = b.e4, ledgerSaved = (window.__ledgerSavedEst || 0) > 0;
@@ -913,7 +987,9 @@ function renderBench(b) {
     warning = `<div class="banner">⚠ Ledger estimates savings while the paired E4 measurement shows balanced input tokens INCREASED ` +
       `(+${balDelta}% vs off) — the ledger baseline is an estimate; trust the paired measurement.</div>`;
   }
-  el.innerHTML = warning + one("e4") + one("e5");
+  const eHtml = one("e4") + one("e5");
+  if (eHtml) blocks.push(`<details style="margin-top:10px"><summary class="muted" style="cursor:pointer;font-size:12px">Legacy coding-agent evals (E4 / E5)</summary>${eHtml}</details>`);
+  el.innerHTML = warning + (blocks.join("") || `<span class="muted">NOT MEASURED</span>`);
 }
 
 /* ---------- specs ---------- */
@@ -929,7 +1005,11 @@ function isEvalSession(s) {
 function specDisplayTitle(idea, sid) {
   const clean = String(idea || "").replace(/\s+/g, " ").trim();
   if (!clean) return sid || "Untitled specification";
-  return clean.length > 55 ? clean.slice(0, 52).trimEnd() + "…" : clean;
+  if (clean.length <= 55) return clean;
+  const slice = clean.slice(0, 52);
+  const lastSpace = slice.lastIndexOf(" ");
+  const trimmed = (lastSpace > 20 ? slice.slice(0, lastSpace) : slice).replace(/[\s,.;:\-–—]+$/, "");
+  return trimmed + "…";
 }
 
 function friendlyStatusBadge(status, failureReason) {
@@ -1145,15 +1225,32 @@ async function viewSpec(sid) {
   } catch (e) { showError("Spec view failed: " + e.message); }
 }
 
+function appendInlineCodeAndText(parent, text) {
+  const codeRe = /(`[^`]+`)/g;
+  let last = 0;
+  let m;
+  while ((m = codeRe.exec(text)) !== null) {
+    if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+    parent.appendChild(domEl("code", {}, m[0].slice(1, -1)));
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+}
+
 function appendInlineMarkdown(parent, text) {
-  const tokenRe = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+  const tokenRe = /(`[^`]+`|\*\*[\s\S]+?\*\*)/g;
   let last = 0;
   let m;
   while ((m = tokenRe.exec(text)) !== null) {
     if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
     const tok = m[0];
-    if (tok.startsWith("`")) parent.appendChild(domEl("code", {}, tok.slice(1, -1)));
-    else parent.appendChild(domEl("strong", {}, tok.slice(2, -2)));
+    if (tok.startsWith("`")) {
+      parent.appendChild(domEl("code", {}, tok.slice(1, -1)));
+    } else {
+      const strong = domEl("strong", {});
+      appendInlineCodeAndText(strong, tok.slice(2, -2));
+      parent.appendChild(strong);
+    }
     last = m.index + tok.length;
   }
   if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
@@ -1161,7 +1258,8 @@ function appendInlineMarkdown(parent, text) {
 
 function renderMarkdownToDom(mdText) {
   const root = domEl("div", { class: "spec-md" });
-  const toc = [];
+  const tocH2 = [];
+  const tocH3 = [];
   const lines = String(mdText || "").replace(/\r\n/g, "\n").split("\n");
   let i = 0;
   let slugSeq = 0;
@@ -1189,11 +1287,13 @@ function renderMarkdownToDom(mdText) {
       const tag = `h${level}`;
       const hEl = domEl(tag, {});
       appendInlineMarkdown(hEl, headingText);
-      if (level === 2) {
+      if (level === 2 || level === 3) {
         slugSeq += 1;
-        const slug = `spec-sec-${slugSeq}-${headingText.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
+        const cleanTitle = headingText.replace(/[`*]/g, "").trim();
+        const slug = `spec-sec-${slugSeq}-${cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
         hEl.id = slug;
-        toc.push({ id: slug, text: headingText });
+        if (level === 2) tocH2.push({ id: slug, text: cleanTitle });
+        else tocH3.push({ id: slug, text: cleanTitle });
       }
       root.appendChild(hEl);
       i += 1;
@@ -1267,7 +1367,7 @@ function renderMarkdownToDom(mdText) {
       i += 1;
     }
   }
-  return { root, toc };
+  return { root, toc: tocH2.length ? tocH2 : tocH3 };
 }
 
 function downloadMarkdownBlob(filename, text) {
@@ -2019,7 +2119,7 @@ function renderOneDiagram(title, source) {
       securityLevel: "strict",
       htmlLabels: false,
       flowchart: { htmlLabels: false, useMaxWidth: true },
-      er: { useMaxWidth: true },
+      er: { useMaxWidth: true, entityPadding: 18, minEntityWidth: 160, minEntityHeight: 75, fontSize: 13 },
       theme: "base",
       themeVariables: isLight ? {
         background: "transparent",
@@ -2119,8 +2219,11 @@ function setNewSpecStep(stepNum) {
   if (!stepper) return;
   stepper.querySelectorAll(".step-item").forEach((el) => {
     const n = Number(el.dataset.step || 1);
+    const isDone = n < stepNum;
     el.classList.toggle("active", n === stepNum);
-    el.classList.toggle("done", n < stepNum);
+    el.classList.toggle("done", isDone);
+    const numEl = el.querySelector(".step-num");
+    if (numEl) numEl.textContent = isDone ? "✓" : String(n);
   });
 }
 
@@ -2398,12 +2501,16 @@ function renderConnect() {
   const s = JSON.stringify({
     mcpServers: { optispec: { url: mcp } },
   }, null, 2);
+  const ccCmd = `claude mcp add optispec --transport http ${mcp}`;
+  const opencodeJson = `{ "mcp": { "optispec": { "url": "${mcp}" } } }`;
   $("snip-claude").textContent = "claude_desktop_config.json:\n" + s;
+  $("snip-claude").dataset.copyValue = s;
   $("snip-cursor").textContent = ".cursor/mcp.json:\n" + s;
-  $("snip-claudecode").textContent =
-    `claude mcp add optispec --transport http ${mcp}`;
-  $("snip-opencode").textContent =
-    `opencode config: { "mcp": { "optispec": { "url": "${mcp}" } } }`;
+  $("snip-cursor").dataset.copyValue = s;
+  $("snip-claudecode").textContent = ccCmd;
+  $("snip-claudecode").dataset.copyValue = ccCmd;
+  $("snip-opencode").textContent = `opencode config: ${opencodeJson}`;
+  $("snip-opencode").dataset.copyValue = opencodeJson;
 }
 
 /* ---------- wiring ---------- */

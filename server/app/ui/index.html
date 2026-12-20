@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=wp33">
+<link rel="stylesheet" href="styles.css?v=wp34">
 </head>
 <body>
 <div class="ambient-bg" aria-hidden="true"></div>
@@ -169,7 +169,7 @@
             <div class="card-head">
               <h2 class="card-title-icon" id="saved-hero-label">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
-                Prompt tokens saved (estimated)
+                <span id="saved-hero-label-text">Prompt tokens saved (estimated)</span>
               </h2>
             </div>
             <div id="saved-hero-body" class="saved-body">
@@ -199,7 +199,7 @@
             <div class="chart-legend" id="legend-tokens"></div>
           </div>
           <div class="chart chart-primary" id="chart-tokens"></div>
-          <div class="chart-fallback" id="fb-tokens"></div>
+          <div class="chart-fallback sr-only" id="fb-tokens"></div>
         </div>
 
         <div class="grid-2">
@@ -493,6 +493,6 @@
     </main>
   </div>
 </div>
-<script src="app.js?v=wp33"></script>
+<script src="app.js?v=wp34"></script>
 </body>
 </html>

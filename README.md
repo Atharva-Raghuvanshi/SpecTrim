@@ -173,3 +173,41 @@ docs/                  PRD.md, PRD_v2.md, requirements.md, MILESTONES.md, log.md
 ```
 
 Run `make lint` (ruff + mypy) and `make coverage` (≥80% gate on core packages — currently 93%).
+
+## Benchmark Proof
+
+Reproducible via `scripts/demo_proof.py` against `https://spectrim1010.vercel.app` (December 20, 2026).
+
+### 1. Live Actual-to-Actual Benchmark (`gemini/gemini-3.5-flash-lite`)
+
+Each preset uses a fresh nonce: 1 unoptimized call (`x-optimizer-mode: off`), 1 optimized call (`x-optimizer-mode: balanced`), and 1 separate repeated optimized call to verify the `P9` full-response cache (`0` upstream LLM calls on hit).
+
+| Preset | Unopt Prompt | Opt Prompt | Saved | % Saved | Passes Applied | P9 Cache-Hit Check* | Optimized Call RTT |
+| :--- | ---: | ---: | ---: | ---: | :--- | :--- | ---: |
+| 1. CI Build Log | 2,202 | 551 | 1,651 | 75.0% | `P4, P7, P6` | Yes (799 ms) | 1,901 ms |
+| 2. Multi-Turn Review | 747 | 282 | 465 | 62.2% | `P5, P7, P6` | Yes (769 ms) | 1,405 ms |
+| 3. API Trace JSON | 3,093 | 1,245 | 1,848 | 59.7% | `P4, P7, P6` | Yes (903 ms) | 27,501 ms |
+| **TOTAL (3 distinct presets)** | **6,042** | **2,078** | **3,964** | **65.6%** | `P4–P7` | — | — |
+
+*\*The repeated `P9` cache-hit check is excluded from `TOTAL` compression savings so cache reuse is not conflated with compaction. End-to-end RTT includes network latency to Vercel, Neon lookup, and upstream Gemini generation (note the `27,501 ms` spike on Preset 3 reflects upstream/network latency rather than compaction overhead).*
+
+**Scope & limitations:** `n = 3` synthetic bulky presets (CI logs, multi-turn code review, JSON API traces) using single-run provider-reported prompt tokens. Compaction ratios on short, clean prose prompts will be lower. Dollar cost savings and automated answer-quality equivalence evals are not yet claimed.
+
+### 2. Deterministic Key-Free Proof (`/v1/optimize`, 0 LLM calls)
+
+Uses `chars/4` estimates (`len(json) // 4`) so anyone can reproduce deterministic pass behavior without an API key:
+
+| Preset | Before (est) | After (est) | Saved (est) | % Saved | Passes Applied |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| 1. CI Build Log | 1,609 | 472 | 1,137 | 70.7% | `P4, P7, P6` |
+| 2. Multi-Turn Review | 912 | 324 | 588 | 64.5% | `P5, P7, P6` |
+| 3. API Trace JSON | 1,576 | 714 | 862 | 54.7% | `P4, P7, P6` |
+| **TOTAL** | **4,097** | **1,510** | **2,587** | **63.1%** | `P4–P7` |
+
+```bash
+# Key-free mode (0 LLM calls)
+python scripts/demo_proof.py https://spectrim1010.vercel.app
+
+# Live actual-to-actual mode (BYOK, key stays strictly in-memory)
+TEST_KEY="YOUR_KEY" python scripts/demo_proof.py https://spectrim1010.vercel.app
+```

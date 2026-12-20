@@ -15,8 +15,8 @@ def test_wp30_optispec_branding_and_zero_deduction() -> None:
     assert "<title>OptiSpec" in index_html
     assert "Query Optimizer" not in index_html
     assert "data:image/svg+xml" in index_html
-    assert "styles.css?v=wp33" in index_html
-    assert "app.js?v=wp33" in index_html
+    assert "styles.css?v=wp34" in index_html
+    assert "app.js?v=wp34" in index_html
     assert "optispec-logo-grad" in index_html
 
     for needle in (

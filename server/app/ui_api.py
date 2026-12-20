@@ -19,6 +19,7 @@ from app.optimizer.cache import SavingsLedger
 from app.security import redact_secrets, require_bearer, resolve_byok_context
 
 EVALS_RESULTS = Path(__file__).resolve().parents[2] / "evals" / "results"
+BUNDLED_BENCHMARKS = Path(__file__).resolve().parent / "benchmarks"
 
 
 class AskIn(BaseModel):
@@ -292,8 +293,12 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
 
     @router.get("/benchmarks")
     async def benchmarks(request: Request) -> dict:
-        """Latest measured benchmark cells from evals/results (never demo data)."""
-        out: dict = {"e4": None, "e5": None}
+        """Latest measured benchmark cells from evals/results (never demo data).
+
+        Vercel excludes evals/** from the serverless bundle, so proxy_proof_*.json
+        falls back to server/app/benchmarks/ only when EVALS_RESULTS does not exist.
+        """
+        out: dict = {"e4": None, "e5": None, "proxy_proof": None}
         for exp in ("e4", "e5"):
             files = sorted(
                 (f for f in EVALS_RESULTS.glob(f"{exp}_*.json")
@@ -309,7 +314,14 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
                 "paired": data.get("paired"),
                 "n_cells": len(data.get("cells", {})),
             }
-        if out["e4"] is None and out["e5"] is None:
+        proof_dir = EVALS_RESULTS if EVALS_RESULTS.exists() else BUNDLED_BENCHMARKS
+        proof_files = sorted(
+            proof_dir.glob("proxy_proof_*.json"),
+            key=lambda p: p.stat().st_mtime,
+        )
+        if proof_files:
+            out["proxy_proof"] = json.loads(proof_files[-1].read_text(encoding="utf-8"))
+        if out["e4"] is None and out["e5"] is None and out["proxy_proof"] is None:
             return {"measured": False, "note": "NOT MEASURED", **out}
         return {"measured": True, **out}
 

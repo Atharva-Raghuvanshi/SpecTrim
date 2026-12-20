@@ -1,0 +1,89 @@
+{
+  "experiment": "proxy_proof",
+  "date": "2026-12-20",
+  "target": "https://spectrim1010.vercel.app",
+  "model": "gemini/gemini-3.5-flash-lite",
+  "script": "scripts/demo_proof.py",
+  "n_presets": 3,
+  "scope_note": "n=3 synthetic bulky presets (CI build log, multi-turn code review, JSON API trace), single run, provider-reported prompt tokens. Compaction ratios on short clean prose prompts will be lower. No automated quality-equivalence eval or dollar-cost pricing claimed.",
+  "live": {
+    "presets": [
+      {
+        "name": "CI Build Log",
+        "unopt_prompt": 2202,
+        "opt_prompt": 551,
+        "saved": 1651,
+        "saved_pct": 75.0,
+        "passes": ["P4", "P7", "P6"],
+        "p9_hit": true,
+        "p9_hit_ms": 799,
+        "opt_rtt_ms": 1901
+      },
+      {
+        "name": "Multi-Turn Review",
+        "unopt_prompt": 747,
+        "opt_prompt": 282,
+        "saved": 465,
+        "saved_pct": 62.2,
+        "passes": ["P5", "P7", "P6"],
+        "p9_hit": true,
+        "p9_hit_ms": 769,
+        "opt_rtt_ms": 1405
+      },
+      {
+        "name": "API Trace JSON",
+        "unopt_prompt": 3093,
+        "opt_prompt": 1245,
+        "saved": 1848,
+        "saved_pct": 59.7,
+        "passes": ["P4", "P7", "P6"],
+        "p9_hit": true,
+        "p9_hit_ms": 903,
+        "opt_rtt_ms": 27501
+      }
+    ],
+    "total": {
+      "unopt_prompt": 6042,
+      "opt_prompt": 2078,
+      "saved": 3964,
+      "saved_pct": 65.6,
+      "p9_note": "P9 cache-hit verification checks are tracked separately from TOTAL compaction savings."
+    }
+  },
+  "key_free_baseline": {
+    "endpoint": "POST /v1/optimize",
+    "method": "chars/4 deterministic estimate (0 LLM calls)",
+    "presets": [
+      {
+        "name": "CI Build Log",
+        "before_est": 1609,
+        "after_est": 472,
+        "saved_est": 1137,
+        "saved_pct": 70.7,
+        "passes": ["P4", "P7", "P6"]
+      },
+      {
+        "name": "Multi-Turn Review",
+        "before_est": 912,
+        "after_est": 324,
+        "saved_est": 588,
+        "saved_pct": 64.5,
+        "passes": ["P5", "P7", "P6"]
+      },
+      {
+        "name": "API Trace JSON",
+        "before_est": 1576,
+        "after_est": 714,
+        "saved_est": 862,
+        "saved_pct": 54.7,
+        "passes": ["P4", "P7", "P6"]
+      }
+    ],
+    "total": {
+      "before_est": 4097,
+      "after_est": 1510,
+      "saved_est": 2587,
+      "saved_pct": 63.1
+    }
+  }
+}
