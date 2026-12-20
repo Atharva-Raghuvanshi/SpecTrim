@@ -106,7 +106,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 def create_app(gateway: Gateway | None = None) -> FastAPI:
-    app = FastAPI(title="Query Optimizer Service", lifespan=lifespan)
+    app = FastAPI(title="OptiSpec", lifespan=lifespan)
     if gateway is not None:  # test injection: skip real gateway construction
         original = app.router.lifespan_context
 

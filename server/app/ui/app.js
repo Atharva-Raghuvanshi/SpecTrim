@@ -1,4 +1,4 @@
-/* Query Optimizer UI (WP9). Vanilla JS, no build step, hand-written SVG charts.
+/* OptiSpec UI (WP30). Vanilla JS, no build step, hand-written SVG charts.
    All rendered text is escaped — specs are untrusted LLM output. */
 "use strict";
 
@@ -197,7 +197,7 @@ function renderSeriesPlot(container, series, labels, opts = {}) {
     return;
   }
   const rawMax = Math.max(...series.flatMap((s) => s.values.map((v) => Math.max(0, Number(v || 0)))), 0);
-  const max = rawMax > 0 ? Math.ceil(rawMax * 1.12) : 1;
+  const max = rawMax > 0 ? Math.ceil(rawMax * 1.15) : 1;
   const mid = max / 2;
 
   const yAxis = domEl("div", { class: "plot-yaxis" },
@@ -211,7 +211,7 @@ function renderSeriesPlot(container, series, labels, opts = {}) {
   const showTip = (text, leftPct, topPct) => {
     tip.textContent = text;
     tip.style.left = Math.max(12, Math.min(88, leftPct)) + "%";
-    tip.style.top = Math.max(18, topPct) + "%";
+    tip.style.top = Math.max(20, topPct) + "%";
     tip.classList.remove("hidden");
   };
   const hideTip = () => tip.classList.add("hidden");
@@ -225,24 +225,25 @@ function renderSeriesPlot(container, series, labels, opts = {}) {
 
   let axisLabels = labels;
   if (nonZeroIndices.length <= 2) {
-    // Sparse buckets: crisp side-by-side HTML vertical bars instead of a single diagonal triangle
     const barIndices = nonZeroIndices.length ? nonZeroIndices : [...Array(Math.min(n, 2)).keys()];
     axisLabels = barIndices.map((idx) => labels[idx]);
     const barWrap = domEl("div", { class: "sparse-bars" });
     barIndices.forEach((idx, pos) => {
       const grp = domEl("div", { class: "sparse-group" });
       const bLbl = shortBucketLabel(labels[idx], range);
+      const summaryParts = series.map((s) => `${s.label}: ${num(Math.max(0, Number(s.values[idx] || 0)))}${unit}`);
       series.forEach((s) => {
         const val = Math.max(0, Number(s.values[idx] || 0));
-        const hPct = Math.max(val > 0 ? 4 : 0, Math.min(92, (val / max) * 86));
+        const hPct = Math.max(val > 0 ? 5 : 0, Math.min(88, (val / max) * 82));
+        const bg = s.gradient || s.color;
         const bar = domEl("div", {
           class: "sparse-bar",
-          style: `height:${hPct}%;background:${s.color}`,
+          style: `height:${hPct}%;background:${bg}`,
           tabindex: "0",
           "aria-label": `${bLbl} ${s.label}: ${num(val)}${unit}`,
         }, domEl("span", { class: "sparse-bar-val" }, fmtCompact(val) + unit));
         const leftPct = ((pos + 0.5) / barIndices.length) * 100;
-        const msg = `${bLbl} · ${s.label}: ${num(val)}${unit}`;
+        const msg = `${bLbl} · ${summaryParts.join(" · ")}`;
         bar.addEventListener("mouseenter", () => showTip(msg, leftPct, 100 - hPct));
         bar.addEventListener("mouseleave", hideTip);
         bar.addEventListener("focus", () => showTip(msg, leftPct, 100 - hPct));
@@ -253,26 +254,37 @@ function renderSeriesPlot(container, series, labels, opts = {}) {
     });
     canvas.appendChild(barWrap);
   } else {
-    // Dense buckets: non-scaling SVG strokes + HTML hover dots & tooltips (clamped cleanly at Y=0)
     const svg = svgEl("svg", { viewBox: "0 0 100 100", preserveAspectRatio: "none", role: "img" });
+    const defs = svgEl("defs", {});
+    series.forEach((s, si) => {
+      if (s.area) {
+        const gradId = `optispec-area-${opts.id || "s"}-${si}-${Math.random().toString(36).slice(2, 6)}`;
+        const lg = svgEl("linearGradient", { id: gradId, x1: "0", y1: "0", x2: "0", y2: "1" });
+        lg.appendChild(svgEl("stop", { offset: "0%", "stop-color": s.color, "stop-opacity": "0.24" }));
+        lg.appendChild(svgEl("stop", { offset: "100%", "stop-color": s.color, "stop-opacity": "0.02" }));
+        defs.appendChild(lg);
+        s.__gradId = gradId;
+      }
+    });
+    svg.appendChild(defs);
     series.forEach((s) => {
       const coords = s.values.map((v, i) => {
         const val = Math.max(0, Number(v || 0));
         const x = (i / Math.max(n - 1, 1)) * 100;
-        const y = Math.min(99, Math.max(1, 100 - (val / max) * 100));
+        const y = Math.min(99, Math.max(2, 100 - (val / max) * 100));
         return [x, y];
       });
-      if (s.area) {
+      if (s.area && s.__gradId) {
         const ptsStr = coords.map((c) => `${c[0].toFixed(2)},${c[1].toFixed(2)}`).join(" ");
         svg.appendChild(svgEl("polygon", {
           points: `0,100 ${ptsStr} 100,100`,
-          fill: s.color, opacity: 0.12, stroke: "none",
+          fill: `url(#${s.__gradId})`, stroke: "none",
         }));
       }
       svg.appendChild(svgEl("polyline", {
         points: coords.map((c) => `${c[0].toFixed(2)},${c[1].toFixed(2)}`).join(" "),
-        fill: "none", stroke: s.color, "stroke-width": 2,
-        "vector-effect": "non-scaling-stroke", "stroke-linejoin": "round",
+        fill: "none", stroke: s.color, "stroke-width": 2.2,
+        "vector-effect": "non-scaling-stroke", "stroke-linejoin": "round", "stroke-linecap": "round",
       }));
     });
     canvas.appendChild(svg);
@@ -283,7 +295,7 @@ function renderSeriesPlot(container, series, labels, opts = {}) {
       const bLbl = shortBucketLabel(labels[i], range);
       series.forEach((s) => {
         const val = Math.max(0, Number(s.values[i] || 0));
-        const yPct = Math.min(99, Math.max(1, 100 - (val / max) * 100));
+        const yPct = Math.min(99, Math.max(2, 100 - (val / max) * 100));
         const dot = domEl("button", {
           type: "button",
           class: "plot-dot",
@@ -309,22 +321,42 @@ function renderSeriesPlot(container, series, labels, opts = {}) {
   container.replaceChildren(domEl("div", { class: "plot-shell" }, yAxis, domEl("div", { class: "plot-area" }, canvas, xAxis)));
 }
 
+const PASS_DESCRIPTIONS = {
+  P1: "Whitespace & boilerplate normalization",
+  P2: "System prompt deduplication",
+  P3: "Redundant context trimming",
+  P4: "Tool / log output compaction",
+  P5: "JSON schema & trace minification",
+  P6: "Multi-turn history condensation",
+  P7: "Code diff / repeat block collapse",
+  P8: "Instruction compression",
+  P9: "Exact-match response cache",
+};
+
 function renderPassesBars(container, passesList) {
   if (!passesList || !passesList.length) {
     container.replaceChildren(domEl("div", { class: "muted", style: "padding:32px 0;text-align:center" }, "No compaction passes recorded in range."));
     return;
   }
   const max = Math.max(...passesList.map((p) => Number(p.tokens_saved_est || 0)), 1);
-  const colors = ["var(--series-a)", "var(--series-b)", "var(--series-c)", "var(--accent)"];
+  const grads = [
+    "linear-gradient(90deg, var(--series-a) 0%, var(--series-a-end) 100%)",
+    "linear-gradient(90deg, var(--series-b) 0%, var(--series-b-end) 100%)",
+    "linear-gradient(90deg, var(--series-c) 0%, var(--series-c-end) 100%)",
+  ];
   const wrap = domEl("div", { class: "hbar-list" });
   passesList.forEach((p, i) => {
     const val = Number(p.tokens_saved_est || 0);
-    const pct = Math.max(val > 0 ? 3 : 0, (val / max) * 100);
-    wrap.appendChild(domEl("div", { class: "hbar-row", title: `${p.uses || 0} uses` },
-      domEl("span", { class: "hbar-lbl" }, p.pass || "unknown"),
-      domEl("div", { class: "hbar-track" },
-        domEl("div", { class: "hbar-fill", style: `width:${pct}%;background:${colors[i % colors.length]}` }),
-      ),
+    const pct = val > 0 ? Math.max(4, (val / max) * 100) : 0;
+    const rawName = String(p.pass || "unknown");
+    const desc = PASS_DESCRIPTIONS[rawName] || "Prompt compaction pass";
+    const fill = domEl("div", {
+      class: "hbar-fill",
+      style: `width:${pct}%;background:${val > 0 ? grads[i % grads.length] : "transparent"}`,
+    });
+    wrap.appendChild(domEl("div", { class: "hbar-row", title: `${rawName}: ${desc} (${p.uses || 0} uses)` },
+      domEl("span", { class: "hbar-badge" }, rawName),
+      domEl("div", { class: "hbar-track" }, fill),
       domEl("span", { class: "hbar-val" }, num(val)),
     ));
   });
@@ -336,41 +368,46 @@ function renderModeDonut(container, parts, totalReqs) {
   const sum = parts.reduce((a, p) => a + p.value, 0);
   const total = totalReqs != null ? totalReqs : sum;
   const svg = svgEl("svg", { viewBox: "0 0 120 120", role: "img", "aria-label": `Requests by mode total ${total}` });
-  const cx = 60, cy = 60, r = 46;
-  if (!sum) {
-    svg.appendChild(svgEl("circle", { cx, cy, r, fill: "none", stroke: "var(--line-strong)", "stroke-width": 16 }));
-  } else {
+  const cx = 60, cy = 60, r = 47;
+  svg.appendChild(svgEl("circle", { cx, cy, r, fill: "none", stroke: "var(--line)", "stroke-width": 11 }));
+  if (sum > 0) {
     const circ = 2 * Math.PI * r;
+    const gap = parts.length > 1 ? 4 : 0;
     let offset = 0;
     parts.forEach((p, i) => {
-      const len = (p.value / sum) * circ;
+      const segLen = Math.max(2, (p.value / sum) * circ - gap);
       svg.appendChild(svgEl("circle", {
         cx, cy, r, fill: "none",
-        stroke: colors[i % colors.length], "stroke-width": 16,
-        "stroke-dasharray": `${len} ${circ - len}`,
+        stroke: colors[i % colors.length], "stroke-width": 11,
+        "stroke-linecap": "round",
+        "stroke-dasharray": `${segLen} ${circ - segLen}`,
         "stroke-dashoffset": -offset,
         transform: `rotate(-90 ${cx} ${cy})`,
       }));
-      offset += len;
+      offset += (p.value / sum) * circ;
     });
   }
+  const ringBox = domEl("div", { class: "donut-ring-box" },
+    svg,
+    domEl("div", { class: "donut-center" },
+      domEl("span", { class: "donut-center-val" }, num(total)),
+      domEl("span", { class: "donut-center-lbl" }, total === 1 ? "request" : "requests"),
+    ),
+  );
   const legend = domEl("div", { class: "donut-legend" });
   if (!parts.length) {
     legend.appendChild(domEl("div", { class: "muted" }, "No requests in range."));
   } else {
     parts.forEach((p, i) => {
+      const pct = sum > 0 ? Math.round((p.value / sum) * 100) : 0;
       legend.appendChild(domEl("div", { class: "donut-legend-row" },
         domEl("span", { class: "legend-dot", style: `background:${colors[i % colors.length]}` }),
         domEl("span", {}, p.label),
-        domEl("span", { class: "donut-legend-val" }, num(p.value)),
+        domEl("span", { class: "donut-legend-val" }, `${num(p.value)} (${pct}%)`),
       ));
     });
   }
-  const totRow = domEl("div", { class: "donut-legend-row", style: "border-top:1px solid var(--line);padding-top:5px;color:var(--muted)" },
-    domEl("span", {}, `Total: ${num(total)}`),
-  );
-  legend.appendChild(totRow);
-  container.replaceChildren(domEl("div", { class: "donut-wrap" }, svg, legend));
+  container.replaceChildren(domEl("div", { class: "donut-wrap" }, ringBox, legend));
 }
 
 function renderFunnel(s) {
@@ -421,10 +458,20 @@ function renderSavedHero(s) {
   const sv = Number(s.tokens_saved_est || 0);
   const neg = sv < 0;
   const label = neg ? "Net increase (estimated)" : "Prompt tokens saved (estimated)";
-  const pctStr = Math.abs(s.tokens_saved_pct_est || 0) + "%";
+  const pctNum = Math.abs(Number(s.tokens_saved_pct_est || 0));
+  const pctStr = pctNum + "%";
   const val = neg ? num(-sv) + ` (+${pctStr} increase)` : num(sv) + ` (${pctStr})`;
-  lblEl.textContent = label;
+  const textNode = [...lblEl.childNodes].find((n) => n.nodeType === 3);
+  if (textNode) textNode.textContent = " " + label;
+  else lblEl.appendChild(document.createTextNode(label));
   lblEl.title = "baseline is an estimate from chars/4 of the original prompt";
+
+  const microBar = domEl("div", { class: "saved-micro-track", title: `${pctStr} vs baseline estimate` },
+    domEl("div", {
+      class: `saved-micro-fill ${neg ? "neg" : ""}`,
+      style: `width:${Math.min(100, Math.max(sv !== 0 ? 4 : 0, pctNum))}%`,
+    }),
+  );
 
   const metaParts = `${num(s.completion_tokens || 0)} completion · ${num(s.reasoning_tokens || 0)} reasoning`;
   const exclNode = s.excluded_count
@@ -439,6 +486,7 @@ function renderSavedHero(s) {
   );
   bodyEl.replaceChildren(
     domEl("div", { class: `saved-big ${neg ? "neg" : (sv > 0 ? "pos" : "")}`, title: "baseline is an estimate from chars/4 of the original prompt" }, val),
+    microBar,
     domEl("div", { class: "saved-meta" }, metaParts, exclNode),
     costRow,
   );
@@ -554,8 +602,29 @@ function showPage(name) {
   document.querySelectorAll(".nav-btn").forEach((b) =>
     b.classList.toggle("active", b.dataset.page === name));
   if (name === "overview") refreshOverview();
-  if (name === "specs") refreshSpecs();
+  if (name === "specs") {
+    const hdr = $("specs-list-header");
+    const list = $("specs-list");
+    const viewer = $("spec-viewer");
+    if (hdr) hdr.classList.remove("hidden");
+    if (list) list.classList.remove("hidden");
+    if (viewer) viewer.classList.add("hidden");
+    refreshSpecs();
+  }
   if (name === "connect") renderConnect();
+  if (name === "newspec") {
+    const qBox = $("questions-box");
+    const readyBox = $("spec-ready-actions");
+    const prog = $("spec-progress");
+    const hasActiveQuestions = qBox && !qBox.classList.contains("hidden");
+    const hasReadyAction = readyBox && !readyBox.classList.contains("hidden");
+    if (!hasActiveQuestions && !hasReadyAction) {
+      setNewSpecStep(1);
+      if (prog && /quick questions|ready!/i.test(prog.textContent || "")) {
+        prog.textContent = "Ready when you are.";
+      }
+    }
+  }
 }
 
 async function refreshOverview() {
@@ -573,7 +642,7 @@ async function refreshOverview() {
     window.__ledgerSavedEst = summary.tokens_saved_est;
     state.lastReqs = reqs;
     const sub = $("overview-subtitle");
-    if (sub) sub.textContent = `Estimated Ledger, last ${summary.range}`;
+    if (sub) sub.textContent = `Estimated Ledger · last ${summary.range}`;
     renderFunnel(summary);
     renderSavedHero(summary);
     renderKpis(summary);
@@ -587,17 +656,35 @@ async function refreshOverview() {
   } catch (e) { showError("Overview load failed: " + e.message); }
 }
 
+function kpiIconSvg(kind) {
+  const paths = {
+    cache: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>',
+    req: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
+    pass: '<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/>',
+    guard: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+    lat: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  };
+  const svg = svgEl("svg", {
+    class: "kpi-icon", width: 14, height: 14, viewBox: "0 0 24 24",
+    fill: "none", stroke: "currentColor", "stroke-width": 1.6,
+    "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true",
+  });
+  const tmp = new DOMParser().parseFromString(`<svg xmlns="${NS}">${paths[kind] || ""}</svg>`, "image/svg+xml");
+  [...tmp.documentElement.childNodes].forEach((n) => svg.appendChild(document.importNode(n, true)));
+  return svg;
+}
+
 function renderKpis(s) {
   const win = " (Ledger, last " + s.range + ")";
   const ptCount = Number(s.passthroughs || 0);
   const tiles = [
     domEl("div", { class: "kpi-tile", title: "Cache hit rate" + win },
-      domEl("div", { class: "l" }, "Cache hit rate"),
+      domEl("div", { class: "kpi-head" }, domEl("div", { class: "l" }, "Cache hit rate"), kpiIconSvg("cache")),
       domEl("div", { class: "v" }, `${s.cache_hit_rate}%`),
       domEl("div", { class: "d" }, `${num(s.cache_hits || 0)} / ${num(s.requests || 0)} hits`),
     ),
     domEl("div", { class: "kpi-tile", title: "Requests proxied" + win },
-      domEl("div", { class: "l" }, "Requests proxied"),
+      domEl("div", { class: "kpi-head" }, domEl("div", { class: "l" }, "Requests proxied"), kpiIconSvg("req")),
       domEl("div", { class: "v" }, num(s.requests)),
       domEl("div", { class: "d" }, `${num(s.non_cache_requests ?? Math.max(0, (s.requests || 0) - (s.cache_hits || 0)))} uncached`),
     ),
@@ -609,7 +696,7 @@ function renderKpis(s) {
       id: "passthrough-kpi-btn",
       title: "Click to filter Recent requests to passthrough rows",
     },
-      domEl("div", { class: "l" }, "Passthroughs"),
+      domEl("div", { class: "kpi-head" }, domEl("div", { class: "l" }, "Passthroughs"), kpiIconSvg("pass")),
       domEl("div", { class: "v" }, num(ptCount)),
       domEl("div", { class: "d" }, "Click to filter rows"),
     );
@@ -622,19 +709,19 @@ function renderKpis(s) {
     tiles.push(ptBtn);
   } else {
     tiles.push(domEl("div", { class: "kpi-tile", title: "Passthroughs" + win },
-      domEl("div", { class: "l" }, "Passthroughs"),
+      domEl("div", { class: "kpi-head" }, domEl("div", { class: "l" }, "Passthroughs"), kpiIconSvg("pass")),
       domEl("div", { class: "v" }, "0"),
-      domEl("div", { class: "d" }, "All optimized"),
+      domEl("div", { class: "d" }, domEl("span", { class: "kpi-dot" }), "All optimized"),
     ));
   }
   tiles.push(
     domEl("div", { class: "kpi-tile", title: "reverted passes / invalid originals" + win },
-      domEl("div", { class: "l" }, "Validity-guard"),
+      domEl("div", { class: "kpi-head" }, domEl("div", { class: "l" }, "Validity-guard"), kpiIconSvg("guard")),
       domEl("div", { class: "v" }, `${num(s.invalid_after_pass_events)} / ${num(s.invalid_original_events)}`),
       domEl("div", { class: "d" }, "reverted / invalid"),
     ),
     domEl("div", { class: "kpi-tile", title: "Added latency p95" + win },
-      domEl("div", { class: "l" }, "Added latency p95"),
+      domEl("div", { class: "kpi-head" }, domEl("div", { class: "l" }, "Added latency p95"), kpiIconSvg("lat")),
       domEl("div", { class: "v" }, `${s.latency_p95_ms} ms`),
       domEl("div", { class: "d" }, "proxy overhead"),
     ),
@@ -652,9 +739,9 @@ function renderCharts(series, passes, reqs, summary) {
     { label: "actual (prompt)", color: "var(--series-b)" },
   ]);
   renderSeriesPlot($("chart-tokens"), [
-    { label: "baseline-est (prompt)", values: base, color: "var(--series-a)", area: true },
-    { label: "actual (prompt)", values: act, color: "var(--series-b)" },
-  ], labels, { height: 195, range: summary && summary.range });
+    { label: "baseline-est (prompt)", values: base, color: "var(--series-a)", gradient: "linear-gradient(180deg, var(--series-a) 0%, var(--series-a-end) 100%)", area: true },
+    { label: "actual (prompt)", values: act, color: "var(--series-b)", gradient: "linear-gradient(180deg, var(--series-b) 0%, var(--series-b-end) 100%)" },
+  ], labels, { id: "tok", height: 185, range: summary && summary.range });
   $("fb-tokens").textContent = pts.length
     ? "Fallback: " + pts.map((p) => `${shortBucketLabel(p.bucket, summary?.range)} b=${p.prompt_tokens_baseline_est ?? p.tokens_baseline_est} a=${p.prompt_tokens_actual ?? p.tokens_actual}`).join("; ")
     : "No data in range.";
@@ -665,8 +752,8 @@ function renderCharts(series, passes, reqs, summary) {
   const cachePts = pts.map((p) => (p.requests ? Math.round((1000 * p.cache_hits) / p.requests) / 10 : 0));
   renderHtmlLegend($("legend-cache"), [{ label: "cache hit %", color: "var(--series-b)" }]);
   renderSeriesPlot($("chart-cache"), [
-    { label: "cache hit %", values: cachePts, color: "var(--series-b)", area: true },
-  ], labels, { height: 145, unit: "%", range: summary && summary.range });
+    { label: "cache hit %", values: cachePts, color: "var(--series-b)", gradient: "linear-gradient(180deg, var(--series-b) 0%, var(--series-b-end) 100%)", area: true },
+  ], labels, { id: "cache", height: 145, unit: "%", range: summary && summary.range });
   $("fb-cache").textContent = pts.length
     ? "avg " + (cachePts.reduce((a, b) => a + b, 0) / cachePts.length).toFixed(1) + "%"
     : "No data.";
@@ -686,16 +773,33 @@ function renderCharts(series, passes, reqs, summary) {
     { label: "p95", color: "var(--series-c)" },
   ]);
   renderSeriesPlot($("chart-latency"), [
-    { label: "p50", values: pts.map((p) => p.latency_p50_ms), color: "var(--series-a)" },
-    { label: "p95", values: pts.map((p) => p.latency_p95_ms), color: "var(--series-c)" },
-  ], labels, { height: 145, unit: "ms", range: summary && summary.range });
+    { label: "p50", values: pts.map((p) => p.latency_p50_ms), color: "var(--series-a)", gradient: "linear-gradient(180deg, var(--series-a) 0%, var(--series-a-end) 100%)" },
+    { label: "p95", values: pts.map((p) => p.latency_p95_ms), color: "var(--series-c)", gradient: "linear-gradient(180deg, var(--series-c) 0%, var(--series-c-end) 100%)" },
+  ], labels, { id: "lat", height: 145, unit: "ms", range: summary && summary.range });
   $("fb-latency").textContent = pts.length
     ? "p95 max " + Math.max(...pts.map((p) => p.latency_p95_ms)) + " ms"
     : "No data.";
 }
 
+function fmtShortTime(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
 function renderRequests(reqs) {
-  const cols = ["time", "model", "mode", "tokens_baseline_est", "tokens_actual", "saved_pct", "passes_applied", "cache_hit", "passthrough"];
+  const cols = [
+    { key: "time", label: "Time" },
+    { key: "model", label: "Model" },
+    { key: "mode", label: "Mode" },
+    { key: "tokens_baseline_est", label: "Baseline est." },
+    { key: "tokens_actual", label: "Actual" },
+    { key: "saved_pct", label: "Saved" },
+    { key: "passes_applied", label: "Passes" },
+    { key: "cache_hit", label: "Cache" },
+    { key: "passthrough", label: "Passthrough" },
+  ];
   const bar = $("passthrough-filter-bar");
   if (bar) bar.classList.toggle("hidden", !state.passthroughOnly);
   let items = [...(reqs.items || [])];
@@ -707,22 +811,57 @@ function renderRequests(reqs) {
     return (va > vb ? 1 : va < vb ? -1 : 0) * state.sortDir;
   });
   const page = items.slice(state.page * 50, state.page * 50 + 50);
-  const head = `<tr>${cols.map((c) => `<th data-sort="${c}">${c}</th>`).join("")}</tr>`;
-  const body = page.map((r) =>
-    `<tr>${cols.map((c) => `<td>${escapeHtml(String(r[c]))}</td>`).join("")}</tr>`).join("");
-  $("requests-table").innerHTML =
-    `<table><thead>${head}</thead><tbody>${body || '<tr><td colspan="9">No matching requests in range.</td></tr>'}</tbody></table>` +
-    `<div class="muted" style="margin-top:8px">showing ${page.length} of ${reqs.total} · page ${state.page + 1}` +
-    ` <button class="ghost" id="prev">‹</button><button class="ghost" id="next">›</button></div>`;
-  document.querySelectorAll("#requests-table th").forEach((th) =>
+
+  const theadRow = domEl("tr", {}, ...cols.map((c) => {
+    const arrow = state.sortKey === c.key ? (state.sortDir > 0 ? " ▲" : " ▼") : "";
+    const th = domEl("th", { "data-sort": c.key }, c.label + arrow);
     th.addEventListener("click", () => {
-      if (state.sortKey === th.dataset.sort) state.sortDir *= -1;
-      else { state.sortKey = th.dataset.sort; state.sortDir = -1; }
+      if (state.sortKey === c.key) state.sortDir *= -1;
+      else { state.sortKey = c.key; state.sortDir = -1; }
       refreshOverview();
-    }));
-  const prev = $("prev"), next = $("next");
-  if (prev) prev.onclick = () => { if (state.page > 0) { state.page--; refreshOverview(); } };
-  if (next) next.onclick = () => { state.page++; refreshOverview(); };
+    });
+    return th;
+  }));
+
+  const rows = page.map((r) => {
+    const savedNum = Number(r.saved_pct || 0);
+    const savedCls = savedNum > 0 ? "pos" : (savedNum < 0 ? "neg" : "");
+    const passesArr = Array.isArray(r.passes_applied)
+      ? r.passes_applied
+      : String(r.passes_applied || "").split(",").map((x) => x.trim()).filter(Boolean);
+    return domEl("tr", {},
+      domEl("td", { title: String(r.time || "") }, fmtShortTime(r.time)),
+      domEl("td", {}, domEl("code", {}, String(r.model || "—"))),
+      domEl("td", {}, String(r.mode || "—")),
+      domEl("td", { class: "tabular" }, num(r.tokens_baseline_est)),
+      domEl("td", { class: "tabular" }, num(r.tokens_actual)),
+      domEl("td", {}, domEl("span", { class: `saved-cell ${savedCls}` },
+        savedNum > 0
+          ? domEl("span", { class: "saved-mini-bar" }, domEl("span", { style: `width:${Math.min(100, Math.abs(savedNum))}%` }))
+          : null,
+        `${savedNum > 0 ? "" : ""}${savedNum}%`,
+      )),
+      domEl("td", {}, passesArr.length
+        ? passesArr.map((p) => domEl("span", { class: "pass-chip", title: PASS_DESCRIPTIONS[p] || p }, p))
+        : domEl("span", { class: "muted" }, "—")),
+      domEl("td", {}, domEl("span", { class: `req-pill ${r.cache_hit ? "hit" : ""}` }, r.cache_hit ? "Hit" : "Miss")),
+      domEl("td", {}, domEl("span", { class: `req-pill ${r.passthrough ? "pass" : "opt"}` }, r.passthrough ? "Pass" : "Opt")),
+    );
+  });
+
+  if (!rows.length) {
+    rows.push(domEl("tr", {}, domEl("td", { colspan: "9", class: "muted", style: "text-align:center;padding:18px" }, "No matching requests in range.")));
+  }
+  const table = domEl("table", {}, domEl("thead", {}, theadRow), domEl("tbody", {}, ...rows));
+  const prevBtn = domEl("button", { type: "button", class: "ghost", id: "prev" }, "‹");
+  const nextBtn = domEl("button", { type: "button", class: "ghost", id: "next" }, "›");
+  prevBtn.onclick = () => { if (state.page > 0) { state.page--; refreshOverview(); } };
+  nextBtn.onclick = () => { state.page++; refreshOverview(); };
+  const pager = domEl("div", { class: "muted", style: "margin-top:10px;display:flex;align-items:center;gap:8px;font-size:12px" },
+    `showing ${page.length} of ${reqs.total} · page ${state.page + 1}`,
+    prevBtn, nextBtn,
+  );
+  $("requests-table").replaceChildren(table, pager);
 }
 
 function renderBench(b) {
@@ -867,14 +1006,36 @@ async function refreshSpecs() {
   } catch (e) { showError("Specs load failed: " + e.message); }
 }
 
+function scrollToPageTop() {
+  try { window.scrollTo({ top: 0, behavior: "instant" }); }
+  catch (_) { window.scrollTo(0, 0); }
+}
+
+function showSpecsListView() {
+  const hdr = $("specs-list-header");
+  const list = $("specs-list");
+  const viewer = $("spec-viewer");
+  if (hdr) hdr.classList.remove("hidden");
+  if (list) list.classList.remove("hidden");
+  if (viewer) viewer.classList.add("hidden");
+  scrollToPageTop();
+}
+
 async function viewSpec(sid) {
   try {
+    const hdr = $("specs-list-header");
+    const list = $("specs-list");
     const r = await fetch("/ui/api/sessions/" + encodeURIComponent(sid), { headers: headers() });
+    if (hdr) hdr.classList.add("hidden");
+    if (list) list.classList.add("hidden");
     if (r.status === 404) {
       const v = $("spec-viewer");
       if (v) {
         v.classList.remove("hidden");
+        const backBtn = domEl("button", { type: "button", class: "ghost back-specs-btn" }, "← Back to all specs");
+        backBtn.addEventListener("click", showSpecsListView);
         const box = domEl("div", { class: "card" },
+          backBtn,
           domEl("h2", { style: "margin-top:0" }, "No specification yet"),
           domEl("p", { class: "muted" }, "No specification yet — answer the quick questions first or wait for generation to finish."),
         );
@@ -882,6 +1043,7 @@ async function viewSpec(sid) {
         ansBtn.addEventListener("click", () => openQuestionForm(sid));
         box.appendChild(ansBtn);
         v.replaceChildren(box);
+        scrollToPageTop();
       }
       return;
     }
@@ -914,7 +1076,10 @@ async function viewSpec(sid) {
     if (hasSpecMd) devTabs.push({ id: "master_spec", label: "Master spec" });
 
     const card = domEl("div", { class: "card" });
-    card.appendChild(domEl("h2", {}, `${specDisplayTitle(d.master_spec?.summary, sid)} — v${d.version}`));
+    const backBtn = domEl("button", { type: "button", class: "ghost back-specs-btn" }, "← Back to all specs");
+    backBtn.addEventListener("click", showSpecsListView);
+    card.appendChild(backBtn);
+    card.appendChild(domEl("h2", { style: "font-size:17px" }, `${specDisplayTitle(d.master_spec?.summary, sid)} — v${d.version}`));
     const warnings = (d.validation && Array.isArray(d.validation.warnings)) ? d.validation.warnings : [];
     if (warnings.length) {
       const warnBox = domEl("div", { class: "spec-warning-banner" },
@@ -960,6 +1125,7 @@ async function viewSpec(sid) {
     const firstBtn = tabRow.querySelector(`[data-tab="${defaultTab}"]`);
     if (firstBtn) firstBtn.classList.add("active");
     renderSpecTab(sid, defaultTab);
+    scrollToPageTop();
   } catch (e) { showError("Spec view failed: " + e.message); }
 }
 
@@ -1765,12 +1931,18 @@ function sanitizeMermaidSvg(svgText) {
   const svg = doc.documentElement;
   if (!svg || svg.tagName.toLowerCase() !== "svg") return null;
   svg.querySelectorAll("script, foreignObject, iframe, object, embed").forEach((bad) => bad.remove());
+  const textAttrs = new Set(["text-anchor", "dominant-baseline", "fill", "font-size", "font-family", "font-weight", "x", "y", "dx", "dy", "transform"]);
   svg.querySelectorAll("*").forEach((node) => {
+    const tag = node.tagName.toLowerCase();
     [...node.attributes].forEach((attr) => {
       const name = attr.name.toLowerCase();
       const val = attr.value.trim().toLowerCase();
       if (name.startsWith("on") || (name === "href" && val.startsWith("javascript:")) || (name === "xlink:href" && val.startsWith("javascript:"))) {
         node.removeAttribute(attr.name);
+      }
+      if ((tag === "text" || tag === "tspan") && textAttrs.has(name)) {
+        // Explicitly preserve native SVG text attributes and fill/baseline
+        node.setAttribute(attr.name, attr.value);
       }
     });
   });
@@ -1801,13 +1973,26 @@ function loadMermaid() {
 }
 
 function renderOneDiagram(title, source) {
-  const copyBtn = domEl("button", { type: "button", class: "ghost" }, "Copy source");
+  const isLight = document.documentElement.dataset.theme === "light";
+  const copyBtn = domEl("button", { type: "button", class: "ghost copy-icon-btn" }, "Copy source");
   copyBtn.addEventListener("click", () => copyRawText(source, copyBtn));
-  const canvas = domEl("div", { class: "diagram-canvas" }, mermaidFallbackPre(source, "Rendering diagram…"));
-  const card = domEl("div", { class: "diagram-card" },
-    domEl("div", { class: "finding-head" }, domEl("strong", {}, title), copyBtn),
-    canvas,
+
+  const srcWrap = domEl("div", { class: "diagram-source-wrap hidden" },
+    domEl("pre", { class: "snippet code-panel" }, domEl("code", {}, source || "")),
   );
+  const toggleBtn = domEl("button", { type: "button", class: "ghost" }, "Show source");
+  toggleBtn.addEventListener("click", () => {
+    const hidden = srcWrap.classList.toggle("hidden");
+    toggleBtn.textContent = hidden ? "Show source" : "Hide source";
+  });
+
+  // Toolbar sits OUTSIDE horizontally scrollable canvas so Copy never clips
+  const toolbar = domEl("div", { class: "diagram-toolbar" },
+    domEl("strong", { style: "font-size:13px;color:var(--text-strong)" }, title),
+    domEl("div", { class: "diagram-toolbar-actions" }, toggleBtn, copyBtn),
+  );
+  const canvas = domEl("div", { class: "diagram-canvas" }, mermaidFallbackPre(source, "Rendering diagram…"));
+  const card = domEl("div", { class: "diagram-card" }, toolbar, canvas, srcWrap);
   if (!source || !source.trim()) {
     canvas.replaceChildren(domEl("div", { class: "muted" }, "No diagram source available."));
     return card;
@@ -1816,11 +2001,40 @@ function renderOneDiagram(title, source) {
     mermaid.initialize({
       startOnLoad: false,
       securityLevel: "strict",
-      flowchart: { htmlLabels: false },
-      theme: document.documentElement.dataset.theme === "light" ? "default" : "dark",
+      htmlLabels: false,
+      flowchart: { htmlLabels: false, useMaxWidth: true },
+      er: { useMaxWidth: true },
+      theme: "base",
+      themeVariables: isLight ? {
+        background: "transparent",
+        primaryColor: "#eef2ff",
+        primaryBorderColor: "#5b6ad0",
+        primaryTextColor: "#0f172a",
+        lineColor: "#64748b",
+        secondaryColor: "#ecfdf5",
+        tertiaryColor: "#f8fafc",
+        edgeLabelBackground: "#ffffff",
+        nodeTextColor: "#0f172a",
+        textColor: "#0f172a",
+        attributeBackgroundColorOdd: "#f8fafc",
+        attributeBackgroundColorEven: "#eef2ff",
+      } : {
+        background: "transparent",
+        primaryColor: "#1e293b",
+        primaryBorderColor: "#818cf8",
+        primaryTextColor: "#f8fafc",
+        lineColor: "#94a3b8",
+        secondaryColor: "#134e4a",
+        tertiaryColor: "#0f172a",
+        edgeLabelBackground: "#111827",
+        nodeTextColor: "#f8fafc",
+        textColor: "#f8fafc",
+        attributeBackgroundColorOdd: "#0f172a",
+        attributeBackgroundColorEven: "#1e293b",
+      },
     });
     speechState.diagramSeq += 1;
-    const renderId = `qo-mermaid-${speechState.diagramSeq}`;
+    const renderId = `optispec-mermaid-${speechState.diagramSeq}`;
     const result = await mermaid.render(renderId, source);
     const svgNode = sanitizeMermaidSvg(result && result.svg);
     if (!svgNode) {
@@ -2013,7 +2227,7 @@ async function loadBlockingQuestions(sid) {
     const wrap = domEl("div", { style: "margin-top:14px" });
     wrap.appendChild(domEl("h3", { style: "margin-bottom:4px" }, "Quick questions"));
     wrap.appendChild(domEl("p", { class: "muted", style: "margin-top:0;font-size:13px" },
-      "Pick an option or type a short answer — or skip and let SpecTrim choose conservative defaults."));
+      "Pick an option or type a short answer — or skip and let OptiSpec choose conservative defaults."));
 
     qs.forEach((qq) => {
       const { prompt, options } = parseQuestionOptions(qq.text);
@@ -2166,14 +2380,14 @@ function renderConnect() {
     `-H "x-optimizer-mode: ${state.mode}" ` +
     `-d '{"model":"groq/openai/gpt-oss-20b","messages":[{"role":"user","content":"hi"}]}'`;
   const s = JSON.stringify({
-    mcpServers: { "query-optimizer": { url: mcp } },
+    mcpServers: { optispec: { url: mcp } },
   }, null, 2);
   $("snip-claude").textContent = "claude_desktop_config.json:\n" + s;
   $("snip-cursor").textContent = ".cursor/mcp.json:\n" + s;
   $("snip-claudecode").textContent =
-    `claude mcp add query-optimizer --transport http ${mcp}`;
+    `claude mcp add optispec --transport http ${mcp}`;
   $("snip-opencode").textContent =
-    `opencode config: { "mcp": { "query-optimizer": { "url": "${mcp}" } } }`;
+    `opencode config: { "mcp": { "optispec": { "url": "${mcp}" } } }`;
 }
 
 /* ---------- wiring ---------- */
@@ -2221,6 +2435,15 @@ $("theme-toggle").addEventListener("click", () => {
   const next = cur === "dark" ? "light" : "dark";
   document.documentElement.dataset.theme = next;
   sessionStorage.setItem("qo_theme", next);
+  // Re-render visible Mermaid diagrams so themeVariables update immediately
+  const activeTab = document.querySelector(".spec-tab-btn.active");
+  if (activeTab && activeTab.dataset.tab === "diagrams") {
+    const sid = Object.keys(state.specCache).find((id) => {
+      const viewer = $("spec-viewer");
+      return viewer && !viewer.classList.contains("hidden") && (viewer.textContent || "").includes(`v${state.specCache[id].version}`);
+    });
+    if (sid && state.specCache[sid]) renderDiagramsTab($("tab-body"), state.specCache[sid].speech);
+  }
 });
 const askForm = $("ask-form");
 if (askForm) {
@@ -2251,11 +2474,11 @@ function syncByokBadge() {
   const hasKey = Boolean(sessionStorage.getItem("qo_byok_key"));
   const model = sessionStorage.getItem("qo_byok_model") || "";
   const btn = $("byok-btn");
+  const lbl = $("byok-btn-label");
   const st = $("byok-status");
-  if (btn) {
-    btn.classList.toggle("byok-btn-active", hasKey);
-    btn.textContent = hasKey ? "BYOK active" : "BYOK key";
-  }
+  if (btn) btn.classList.toggle("byok-btn-active", hasKey);
+  if (lbl) lbl.textContent = hasKey ? "BYOK active" : "BYOK key";
+  else if (btn) btn.textContent = hasKey ? "BYOK active" : "BYOK key";
   if (st) {
     st.textContent = hasKey
       ? `Key active in sessionStorage${model ? ` (${model})` : ""}.`
