@@ -30,7 +30,7 @@ def infer_model(api_key: str) -> str:
     override = os.environ.get("DEMO_MODEL", "").strip()
     if override:
         return override
-    if api_key.startswith("AIza"):
+    if api_key.startswith("AQ.") or api_key.startswith("AIza"):
         return "gemini/gemini-3.5-flash-lite"
     if api_key.startswith("gsk_"):
         return "groq/llama-3.1-8b-instant"
@@ -371,6 +371,104 @@ def run_live_spec_proof(base_url: str, api_key: str, model: str) -> int:
     return 0
 
 
+def run_actual_to_actual_benchmark(base_url: str, api_key: str, model: str) -> int:
+    """Run actual-to-actual baseline (mode=off) vs optimized (mode=balanced) on all 3 presets."""
+    print(f"\n=== Actual-to-Actual 3-Preset Benchmark ({base_url}/v1/chat/completions, model={model}) ===")
+    print("Each preset uses a fresh nonce: 1 unoptimized call (mode=off), 1 optimized call (mode=balanced),")
+    print("and 1 repeated optimized call labeled separately as a P9 cache-hit check.\n")
+
+    print("| Preset | Unopt_Prompt | Opt_Prompt | Saved | % | Passes | Cache_Hit | Latency_ms |")
+    print("|---|---:|---:|---:|---:|---|---|---:|")
+
+    tot_unopt = 0
+    tot_opt = 0
+    failures = 0
+
+    for label, _ in build_bulky_prompts():
+        nonce = uuid.uuid4().hex[:8]
+        # Rebuild with unique nonce per preset so unoptimized & optimized compare apples-to-apples
+        fresh_prompts = dict(build_bulky_prompts(nonce=nonce))
+        messages = fresh_prompts[label]
+        payload = {"model": model, "messages": messages, "max_tokens": 120}
+
+        _, opt_preview = http_json(
+            f"{base_url}/v1/optimize",
+            method="POST",
+            payload={"messages": messages},
+            headers={"x-optimizer-mode": "balanced"},
+        )
+        applied = [r["pass"] for r in opt_preview.get("reports", []) if r.get("changed")]
+        passes_str = ",".join(applied) if applied else "none"
+
+        # 1. Unoptimized baseline (x-optimizer-mode: off forwards payload unchanged)
+        t0 = time.perf_counter()
+        s_off, r_off = http_json(
+            f"{base_url}/v1/chat/completions",
+            method="POST",
+            payload=payload,
+            headers={"x-provider-api-key": api_key, "x-optimizer-mode": "off"},
+            timeout=90.0,
+        )
+        ms_off = int((time.perf_counter() - t0) * 1000)
+        if s_off != 200:
+            print(f"| {label} | ERR | ERR | - | - | {passes_str} | - | {ms_off} |")
+            failures += 1
+            continue
+        unopt_prompt = int((r_off.get("usage") or {}).get("prompt_tokens") or 0)
+
+        # 2. Optimized call (x-optimizer-mode: balanced)
+        t1 = time.perf_counter()
+        s_opt, r_opt = http_json(
+            f"{base_url}/v1/chat/completions",
+            method="POST",
+            payload=payload,
+            headers={"x-provider-api-key": api_key, "x-optimizer-mode": "balanced"},
+            timeout=90.0,
+        )
+        ms_opt = int((time.perf_counter() - t1) * 1000)
+        if s_opt != 200:
+            print(f"| {label} | {unopt_prompt} | ERR | - | - | {passes_str} | - | {ms_opt} |")
+            failures += 1
+            continue
+        opt_prompt = int((r_opt.get("usage") or {}).get("prompt_tokens") or 0)
+
+        # 3. Repeated optimized call (cache-hit check only; NOT folded into compression savings)
+        t2 = time.perf_counter()
+        s_rep, r_rep = http_json(
+            f"{base_url}/v1/chat/completions",
+            method="POST",
+            payload=payload,
+            headers={"x-provider-api-key": api_key, "x-optimizer-mode": "balanced"},
+            timeout=90.0,
+        )
+        ms_rep = int((time.perf_counter() - t2) * 1000)
+        cache_hit_str = f"Yes ({ms_rep}ms)" if (s_rep == 200 and r_rep.get("cache_hit")) else "No"
+
+        saved = unopt_prompt - opt_prompt
+        pct = (saved / unopt_prompt * 100.0) if unopt_prompt else 0.0
+        tot_unopt += unopt_prompt
+        tot_opt += opt_prompt
+        print(
+            f"| {label} | {unopt_prompt} | {opt_prompt} | {saved} | {pct:.1f}% | "
+            f"{passes_str} | {cache_hit_str} | {ms_opt} |"
+        )
+
+    if tot_unopt > 0:
+        tot_saved = tot_unopt - tot_opt
+        tot_pct = tot_saved / tot_unopt * 100.0
+        print(
+            f"| **TOTAL (3 distinct presets)** | **{tot_unopt}** | **{tot_opt}** | "
+            f"**{tot_saved}** | **{tot_pct:.1f}%** | — | — | — |"
+        )
+
+    print(
+        "\nScope note: n=3 synthetic bulky presets (CI Build Log, Multi-Turn Review, API Trace JSON). "
+        "Compression savings compare single unoptimized vs. single optimized provider-reported prompt "
+        "tokens; the repeated P9 cache-hit check is reported separately and excluded from TOTAL."
+    )
+    return 1 if failures else 0
+
+
 def main() -> int:
     base_url = os.environ.get("DEPLOY_URL", DEFAULT_URL).rstrip("/")
     if len(sys.argv) > 1 and sys.argv[1].startswith("http"):
@@ -382,8 +480,7 @@ def main() -> int:
         return rc
 
     model = infer_model(test_key)
-    rc |= run_live_proxy_proof(base_url, test_key, model)
-    rc |= run_live_spec_proof(base_url, test_key, model)
+    rc |= run_actual_to_actual_benchmark(base_url, test_key, model)
     return rc
 
 

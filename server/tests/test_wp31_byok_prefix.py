@@ -128,8 +128,8 @@ def test_ui_key_detection_supports_aq_and_aiza_as_gemini() -> None:
     index_html = (UI_DIR / "index.html").read_text(encoding="utf-8")
     app_js = (UI_DIR / "app.js").read_text(encoding="utf-8")
 
-    assert "styles.css?v=wp32" in index_html
-    assert "app.js?v=wp32" in index_html
+    assert "styles.css?v=wp33" in index_html
+    assert "app.js?v=wp33" in index_html
     assert "AQ. / AIza" in index_html
 
     assert 'k.startsWith("AQ.") || k.startsWith("AIza")' in app_js

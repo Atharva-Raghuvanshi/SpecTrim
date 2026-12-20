@@ -91,8 +91,8 @@ def test_root_and_ui_redirects_and_cache_bust(app_client):
     ui_resp = client.get("/ui/")
     assert ui_resp.status_code == 200
     assert "text/html" in ui_resp.headers.get("content-type", "")
-    assert "styles.css?v=wp32" in ui_resp.text
-    assert "app.js?v=wp32" in ui_resp.text
+    assert "styles.css?v=wp33" in ui_resp.text
+    assert "app.js?v=wp33" in ui_resp.text
     assert "no-cache" in ui_resp.headers.get("cache-control", "")
 
 
@@ -156,8 +156,8 @@ def test_wp27_ui_byok_polish_and_js_syntax():
     app_js = (UI_DIR / "app.js").read_text(encoding="utf-8")
 
     assert 'id="token-row"' in index_html
-    assert "styles.css?v=wp32" in index_html
-    assert "app.js?v=wp32" in index_html
+    assert "styles.css?v=wp33" in index_html
+    assert "app.js?v=wp33" in index_html
 
     assert 'state.authMode === "byok"' in app_js
     assert "clearError()" in app_js

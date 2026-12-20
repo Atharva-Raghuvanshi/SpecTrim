@@ -540,12 +540,12 @@ def build_ui_router(app):  # type: ignore[no-untyped-def]
         if not isinstance(cache, dict):
             cache = {}
             request.app.state.insights_cache = cache
-        cache_key = (tenant_id, today, rng, demo)
+        ledger = SavingsLedger(request.app.state.pool)
+        summary_data = await ledger.summary(rng, demo=demo, tenant_id=tenant_id)
+        cache_key = (tenant_id, today, rng, demo, int(summary_data.get("requests", 0)))
         if cache_key in cache:
             return {**cache[cache_key], "cached": True}
 
-        ledger = SavingsLedger(request.app.state.pool)
-        summary_data = await ledger.summary(rng, demo=demo, tenant_id=tenant_id)
         passes_data = await ledger.passes(rng, demo=demo, tenant_id=tenant_id)
         facts = _compact_facts(summary_data, passes_data, demo=demo)
 

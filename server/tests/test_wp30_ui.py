@@ -15,8 +15,8 @@ def test_wp30_optispec_branding_and_zero_deduction() -> None:
     assert "<title>OptiSpec" in index_html
     assert "Query Optimizer" not in index_html
     assert "data:image/svg+xml" in index_html
-    assert "styles.css?v=wp32" in index_html
-    assert "app.js?v=wp32" in index_html
+    assert "styles.css?v=wp33" in index_html
+    assert "app.js?v=wp33" in index_html
     assert "optispec-logo-grad" in index_html
 
     for needle in (
@@ -92,6 +92,9 @@ def test_wp30_js_syntax_safe_dom_and_mermaid_config() -> None:
     # Verify zero innerHTML on untrusted content in sanitizeMermaidSvg & renderRequests
     req_block = app_js[app_js.index("function renderRequests("):app_js.index("function renderBench(")]
     assert "innerHTML" not in req_block
+    assert "Actual prompt" in req_block
+    assert "prompt_tokens_actual" in req_block
+    assert "tot)" in req_block
 
     res = subprocess.run(["node", "--check", str(UI_DIR / "app.js")], capture_output=True, text=True)
     assert res.returncode == 0, res.stderr

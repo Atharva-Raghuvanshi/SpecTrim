@@ -794,8 +794,8 @@ function renderRequests(reqs) {
     { key: "model", label: "Model" },
     { key: "mode", label: "Mode" },
     { key: "tokens_baseline_est", label: "Baseline est." },
-    { key: "tokens_actual", label: "Actual" },
-    { key: "saved_pct", label: "Saved" },
+    { key: "prompt_tokens_actual", label: "Actual prompt", title: "Provider-reported prompt tokens (total in+out shown muted). Saved % compares prompt tokens only." },
+    { key: "saved_pct", label: "Saved", title: "Prompt tokens saved % vs baseline estimate (chars/4)." },
     { key: "passes_applied", label: "Passes" },
     { key: "cache_hit", label: "Cache" },
     { key: "passthrough", label: "Passthrough" },
@@ -807,14 +807,15 @@ function renderRequests(reqs) {
     items = items.filter((r) => Boolean(r.passthrough));
   }
   items.sort((a, b) => {
-    const va = a[state.sortKey], vb = b[state.sortKey];
+    const valOf = (row, k) => (k === "prompt_tokens_actual" ? (row.prompt_tokens_actual ?? row.tokens_actual) : row[k]);
+    const va = valOf(a, state.sortKey), vb = valOf(b, state.sortKey);
     return (va > vb ? 1 : va < vb ? -1 : 0) * state.sortDir;
   });
   const page = items.slice(state.page * 50, state.page * 50 + 50);
 
   const theadRow = domEl("tr", {}, ...cols.map((c) => {
     const arrow = state.sortKey === c.key ? (state.sortDir > 0 ? " ▲" : " ▼") : "";
-    const th = domEl("th", { "data-sort": c.key }, c.label + arrow);
+    const th = domEl("th", { "data-sort": c.key, title: c.title || "" }, c.label + arrow);
     th.addEventListener("click", () => {
       if (state.sortKey === c.key) state.sortDir *= -1;
       else { state.sortKey = c.key; state.sortDir = -1; }
@@ -829,17 +830,32 @@ function renderRequests(reqs) {
     const passesArr = Array.isArray(r.passes_applied)
       ? r.passes_applied
       : String(r.passes_applied || "").split(",").map((x) => x.trim()).filter(Boolean);
+    const hasPrompt = r.prompt_tokens_actual !== null && r.prompt_tokens_actual !== undefined;
+    const totalTok = Number(r.tokens_actual || 0);
+    const actualCell = hasPrompt
+      ? domEl("td", {
+          class: "tabular",
+          title: `Prompt: ${num(r.prompt_tokens_actual)} · Total (in+out): ${num(totalTok)}. Saved % compares prompt tokens only.`,
+        },
+        num(r.prompt_tokens_actual),
+        domEl("span", { class: "muted", style: "font-size:10.5px;margin-left:5px" }, `(${num(totalTok)} tot)`))
+      : domEl("td", {
+          class: "tabular",
+          title: "Total tokens (in+out). Saved % compares prompt tokens only when available.",
+        },
+        num(totalTok),
+        domEl("span", { class: "muted", style: "font-size:10.5px;margin-left:5px" }, "tot"));
     return domEl("tr", {},
       domEl("td", { title: String(r.time || "") }, fmtShortTime(r.time)),
       domEl("td", {}, domEl("code", {}, String(r.model || "—"))),
       domEl("td", {}, String(r.mode || "—")),
       domEl("td", { class: "tabular" }, num(r.tokens_baseline_est)),
-      domEl("td", { class: "tabular" }, num(r.tokens_actual)),
+      actualCell,
       domEl("td", {}, domEl("span", { class: `saved-cell ${savedCls}` },
         savedNum > 0
           ? domEl("span", { class: "saved-mini-bar" }, domEl("span", { style: `width:${Math.min(100, Math.abs(savedNum))}%` }))
           : null,
-        `${savedNum > 0 ? "" : ""}${savedNum}%`,
+        `${savedNum}%`,
       )),
       domEl("td", {}, passesArr.length
         ? passesArr.map((p) => domEl("span", { class: "pass-chip", title: PASS_DESCRIPTIONS[p] || p }, p))
