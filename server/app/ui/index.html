@@ -240,8 +240,12 @@
           </div>
 
           <div id="newspec-idea-panel" role="tabpanel" aria-labelledby="mode-idea-btn">
-            <p class="muted" style="margin-top:0">Provide your product concept or user story. The multi-stage agent pipeline will analyze requirements, ask clarifying questions if needed, and draft complete OpenAPIs, schemas, and architecture blueprints.</p>
+            <p class="muted" style="margin-top:0">Provide a short product concept. <strong>Idea</strong> mode generates a concise Master spec, OpenAPI 3.1 contract, and component sub-specs; switch to <strong>Transcript</strong> mode for the full 12-section Engineering Specification, BDD test cases, Mermaid diagrams, and Build pack.</p>
             <textarea id="idea-input" rows="4" placeholder="Describe the product idea, user stories, constraints, or feature requirements…"></textarea>
+            <div id="idea-transcript-hint" class="pg-hint hidden" style="margin-top:8px;margin-bottom:8px">
+              <span>80+ characters detected — switch to <strong>Transcript</strong> mode to get the full 12-section Engineering Specification, BDD tests, and Mermaid diagrams?</span>
+              <button type="button" id="switch-to-transcript-btn" class="ghost">Switch to Transcript mode →</button>
+            </div>
             <div class="row">
               <input id="idem-input" placeholder="Idempotency-Key (optional)" />
               <button type="button" id="fill-sample-idea" class="ghost">Fill sample idea</button>
@@ -270,6 +274,7 @@
           </div>
 
           <div id="spec-progress" class="muted" style="margin-top:12px">Idle.</div>
+          <div id="spec-ready-actions" class="row hidden" style="margin-top:8px"></div>
           <div id="questions-box" class="hidden"></div>
         </div>
       </section>

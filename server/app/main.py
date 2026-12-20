@@ -402,10 +402,13 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
         serverless_runner = None
         settings: Settings = request.app.state.settings
         if settings.is_serverless_pipeline():
+            from app.security import validate_byok_model
+
             keys_map = getattr(request.app.state, "ephemeral_keys", {})
             stored_key, stored_model = keys_map.get(session_id, (None, None))
+            hdr_model_override = validate_byok_model(request.headers.get("x-model-override"))
             eff_key = api_key or stored_key
-            eff_model = model_override or stored_model
+            eff_model = model_override or hdr_model_override or stored_model
             jobs_repo = repos(request)["jobs"]
             pctx = ctx(request, api_key=eff_key, model_override=eff_model)
 

@@ -884,21 +884,41 @@ async function viewSpec(sid) {
     state.specCache[sid] = d;
     const v = $("spec-viewer");
     v.classList.remove("hidden");
-    const tabs = [
-      { id: "master_spec", label: "master_spec" },
-      { id: "assumptions", label: "assumptions" },
-      { id: "sub_specs", label: "sub_specs" },
-      { id: "contract", label: "contract" },
-    ];
-    if (d.speech && typeof d.speech === "object") {
+    const hasSpeech = Boolean(d.speech && typeof d.speech === "object");
+    const hasSpecMd = Boolean(hasSpeech && typeof d.speech.spec_markdown === "string" && d.speech.spec_markdown.trim());
+    const tabs = [];
+    if (hasSpecMd) {
+      tabs.push({ id: "specification", label: "Specification" });
+    } else {
+      tabs.push({ id: "master_spec", label: "Master spec" });
+    }
+    if (hasSpeech) {
       tabs.push(
-        { id: "bdd_tests", label: "BDD tests" },
+        { id: "bdd_tests", label: "Test cases" },
         { id: "diagrams", label: "Diagrams" },
         { id: "build_pack", label: "Build pack" },
       );
     }
+    tabs.push(
+      { id: "contract", label: "Contract" },
+      { id: "sub_specs", label: "Sub-specs" },
+      { id: "assumptions", label: "Assumptions" },
+    );
+    if (hasSpecMd) {
+      tabs.push({ id: "master_spec", label: "Master spec" });
+    }
+
     const card = domEl("div", { class: "card" });
     card.appendChild(domEl("h2", {}, `Session ${sid} — v${d.version} (${d.status})`));
+    const warnings = (d.validation && Array.isArray(d.validation.warnings)) ? d.validation.warnings : [];
+    if (warnings.length) {
+      const warnBox = domEl("div", { class: "spec-warning-banner" },
+        domEl("strong", {}, `Validation notes (${warnings.length}): `),
+        warnings.join(" · "),
+      );
+      card.appendChild(warnBox);
+    }
+
     const tabRow = domEl("div", { class: "row spec-tabs" });
     tabs.forEach((t) => {
       const btn = domEl("button", { type: "button", class: "ghost spec-tab-btn", "data-tab": t.id }, t.label);
@@ -908,11 +928,6 @@ async function viewSpec(sid) {
       });
       tabRow.appendChild(btn);
     });
-    tabRow.appendChild(domEl("a", {
-      class: "ghost",
-      href: `/sessions/${encodeURIComponent(sid)}/export?format=markdown`,
-      target: "_blank", rel: "noopener",
-    }, "Markdown"));
     tabRow.appendChild(domEl("a", {
       class: "ghost",
       href: `/sessions/${encodeURIComponent(sid)}/export?format=openapi`,
@@ -928,21 +943,208 @@ async function viewSpec(sid) {
         (d.diff_from_previous.breaking ? "BREAKING CHANGES: " : "") +
         d.diff_from_previous.changes.map((c) => c.kind).join(", ");
     }
-    const firstBtn = tabRow.querySelector('[data-tab="master_spec"]');
+    const defaultTab = hasSpecMd ? "specification" : "master_spec";
+    const firstBtn = tabRow.querySelector(`[data-tab="${defaultTab}"]`);
     if (firstBtn) firstBtn.classList.add("active");
-    renderSpecTab(sid, "master_spec");
+    renderSpecTab(sid, defaultTab);
   } catch (e) { showError("Spec view failed: " + e.message); }
+}
+
+function appendInlineMarkdown(parent, text) {
+  const tokenRe = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+  let last = 0;
+  let m;
+  while ((m = tokenRe.exec(text)) !== null) {
+    if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+    const tok = m[0];
+    if (tok.startsWith("`")) parent.appendChild(domEl("code", {}, tok.slice(1, -1)));
+    else parent.appendChild(domEl("strong", {}, tok.slice(2, -2)));
+    last = m.index + tok.length;
+  }
+  if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+}
+
+function renderMarkdownToDom(mdText) {
+  const root = domEl("div", { class: "spec-md" });
+  const toc = [];
+  const lines = String(mdText || "").replace(/\r\n/g, "\n").split("\n");
+  let i = 0;
+  let slugSeq = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i += 1; continue; }
+
+    if (line.trim().startsWith("```")) {
+      const codeLines = [];
+      i += 1;
+      while (i < lines.length && !lines[i].trim().startsWith("```")) {
+        codeLines.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      root.appendChild(domEl("pre", { class: "snippet" }, domEl("code", {}, codeLines.join("\n"))));
+      continue;
+    }
+
+    const hMatch = /^(#{1,4})\s+(.+)$/.exec(line);
+    if (hMatch) {
+      const level = hMatch[1].length;
+      const headingText = hMatch[2].trim();
+      const tag = `h${level}`;
+      const hEl = domEl(tag, {});
+      appendInlineMarkdown(hEl, headingText);
+      if (level === 2) {
+        slugSeq += 1;
+        const slug = `spec-sec-${slugSeq}-${headingText.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
+        hEl.id = slug;
+        toc.push({ id: slug, text: headingText });
+      }
+      root.appendChild(hEl);
+      i += 1;
+      continue;
+    }
+
+    if (line.trim().startsWith("|") && i + 1 < lines.length && /^\s*\|?[\s:-]+\|/.test(lines[i + 1])) {
+      const parseRow = (r) => r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+      const headersRow = parseRow(line);
+      i += 2;
+      const bodyRows = [];
+      while (i < lines.length && lines[i].trim().startsWith("|")) {
+        bodyRows.push(parseRow(lines[i]));
+        i += 1;
+      }
+      const thead = domEl("thead", {}, domEl("tr", {}, ...headersRow.map((h) => {
+        const th = domEl("th", {});
+        appendInlineMarkdown(th, h);
+        return th;
+      })));
+      const tbody = domEl("tbody", {}, ...bodyRows.map((row) => domEl("tr", {}, ...row.map((cell) => {
+        const td = domEl("td", {});
+        appendInlineMarkdown(td, cell);
+        return td;
+      }))));
+      root.appendChild(domEl("table", {}, thead, tbody));
+      continue;
+    }
+
+    if (/^\s*[-*]\s+/.test(line) || /^\s*\d+\.\s+/.test(line)) {
+      const isOrdered = /^\s*\d+\.\s+/.test(line);
+      const listEl = domEl(isOrdered ? "ol" : "ul", {});
+      while (i < lines.length && (isOrdered ? /^\s*\d+\.\s+/.test(lines[i]) : /^\s*[-*]\s+/.test(lines[i]))) {
+        const rawItem = lines[i].replace(isOrdered ? /^\s*\d+\.\s+/ : /^\s*[-*]\s+/, "");
+        const checkMatch = /^\[([ xX])\]\s+(.+)$/.exec(rawItem);
+        if (checkMatch) {
+          const cb = domEl("input", { type: "checkbox", disabled: "disabled" });
+          if (checkMatch[1].toLowerCase() === "x") cb.checked = true;
+          const span = domEl("span", {});
+          appendInlineMarkdown(span, checkMatch[2]);
+          listEl.appendChild(domEl("li", { class: "spec-check-item" }, cb, span));
+        } else {
+          const li = domEl("li", {});
+          appendInlineMarkdown(li, rawItem);
+          listEl.appendChild(li);
+        }
+        i += 1;
+      }
+      root.appendChild(listEl);
+      continue;
+    }
+
+    const paraLines = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !lines[i].trim().startsWith("```") &&
+      !/^(#{1,4})\s+/.test(lines[i]) &&
+      !/^\s*[-*]\s+/.test(lines[i]) &&
+      !/^\s*\d+\.\s+/.test(lines[i]) &&
+      !(lines[i].trim().startsWith("|") && i + 1 < lines.length && /^\s*\|?[\s:-]+\|/.test(lines[i + 1]))
+    ) {
+      paraLines.push(lines[i].trim());
+      i += 1;
+    }
+    if (paraLines.length) {
+      const p = domEl("p", {});
+      appendInlineMarkdown(p, paraLines.join(" "));
+      root.appendChild(p);
+    } else {
+      i += 1;
+    }
+  }
+  return { root, toc };
+}
+
+function downloadMarkdownBlob(filename, text) {
+  const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = domEl("a", { href: url, download: filename });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function renderSpecificationTab(el, sid, d) {
+  const md = (d.speech && d.speech.spec_markdown) || "";
+  if (!md.trim()) {
+    el.replaceChildren(domEl("div", { class: "muted" }, "No 12-section Engineering Specification available for this session."));
+    return;
+  }
+  const copyBtn = domEl("button", { type: "button", class: "ghost" }, "Copy");
+  copyBtn.addEventListener("click", () => copyRawText(md, copyBtn));
+  const dlBtn = domEl("button", { type: "button", class: "primary" }, "Download .md");
+  dlBtn.addEventListener("click", () => downloadMarkdownBlob(`spec-${sid}-v${d.version || 1}.md`, md));
+
+  const toolbar = domEl("div", { class: "spec-toolbar" },
+    domEl("span", { class: "muted", style: "font-size:12px" }, "Engineering Specification (Markdown)"),
+    domEl("div", { class: "spec-toolbar-actions" }, copyBtn, dlBtn),
+  );
+
+  const { root, toc } = renderMarkdownToDom(md);
+  if (!toc.length) {
+    el.replaceChildren(toolbar, root);
+    return;
+  }
+  const tocList = domEl("ul", { class: "spec-toc-list" }, ...toc.map((item) => {
+    const link = domEl("button", { type: "button", class: "spec-toc-link" }, item.text);
+    link.addEventListener("click", () => {
+      const target = document.getElementById(item.id);
+      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    return domEl("li", {}, link);
+  }));
+  const sidebar = domEl("aside", { class: "spec-toc", "aria-label": "On this page" },
+    domEl("div", { class: "spec-toc-title" }, "On this page"),
+    tocList,
+  );
+  const layout = domEl("div", { class: "spec-layout" }, root, sidebar);
+  el.replaceChildren(toolbar, layout);
 }
 
 function renderSpecTab(sid, tab) {
   const d = state.specCache[sid];
   const el = $("tab-body");
-  if (tab === "master_spec") {
+  if (tab === "specification") {
+    renderSpecificationTab(el, sid, d);
+  } else if (tab === "master_spec") {
     const ms = d.master_spec || {};
-    el.innerHTML = `<p>${escapeHtml(ms.summary || "")}</p>` +
-      (ms.features || []).map((f) =>
-        `<div class="card"><b>${escapeHtml(f.id)}: ${escapeHtml(f.title)}</b>` +
-        `<ul>${(f.acceptance || []).map((a) => `<li>${escapeHtml(a)}</li>`).join("")}</ul></div>`).join("");
+    const nodes = [domEl("p", {}, ms.summary || "")];
+    if (Array.isArray(ms.user_flows) && ms.user_flows.length) {
+      nodes.push(domEl("h3", { style: "margin:12px 0 6px" }, "User flows"));
+      nodes.push(domEl("ul", {}, ...ms.user_flows.map((uf) => domEl("li", {}, uf))));
+    }
+    (ms.features || []).forEach((f) => {
+      nodes.push(domEl("div", { class: "card" },
+        domEl("b", {}, `${f.id}: ${f.title}`),
+        domEl("ul", {}, ...(f.acceptance || []).map((a) => domEl("li", {}, a))),
+      ));
+    });
+    if (Array.isArray(ms.non_functional) && ms.non_functional.length) {
+      nodes.push(domEl("h3", { style: "margin:12px 0 6px" }, "Non-functional requirements"));
+      nodes.push(domEl("ul", {}, ...ms.non_functional.map((nf) => domEl("li", {}, nf))));
+    }
+    el.replaceChildren(...nodes);
   } else if (tab === "assumptions") {
     el.innerHTML = `<table><tbody>${(d.assumptions || []).map((a) =>
       `<tr><td><code>${escapeHtml(a.id)}</code></td><td>${escapeHtml(a.text)}</td>` +
@@ -1461,6 +1663,8 @@ function newTranscriptSpec() {
   const ta = $("transcript-input");
   if (!ta) return;
   clearLintError();
+  const readyBox = $("spec-ready-actions");
+  if (readyBox) readyBox.classList.add("hidden");
   const transcript = ta.value.trim();
   const st = transcriptLengthStatus(transcript);
   if (!st.ok) {
@@ -1665,6 +1869,8 @@ let sse = null;
 function newSpec() {
   const idea = $("idea-input").value.trim();
   if (!idea) { showError("Enter an idea first."); return; }
+  const readyBox = $("spec-ready-actions");
+  if (readyBox) readyBox.classList.add("hidden");
   const idem = $("idem-input").value.trim() || "ui-" + Date.now();
   fetch("/sessions", {
     method: "POST",
@@ -1745,6 +1951,20 @@ function listenEvents(sid) {
       $("spec-progress").textContent = "ready: version " + data.payload.version + " created";
       if (sse) sse.close();
       if (window.__sseAbort) window.__sseAbort.abort();
+      const readyBox = $("spec-ready-actions");
+      if (readyBox) {
+        const viewBtn = domEl("button", { type: "button", class: "primary" }, "View specification →");
+        viewBtn.addEventListener("click", () => {
+          showPage("specs");
+          location.hash = "specs";
+          viewSpec(sid);
+        });
+        readyBox.replaceChildren(viewBtn);
+        readyBox.classList.remove("hidden");
+      }
+      showPage("specs");
+      location.hash = "specs";
+      viewSpec(sid);
     }
   };
   if (sessionStorage.getItem("qo_byok_key")) {
@@ -2247,7 +2467,27 @@ if ($("fill-sample-idea")) {
     const inp = $("idea-input");
     if (inp) {
       inp.value = "Build a lightweight URL shortener API with POST /links to create short codes, GET /{code} to redirect, click-count analytics, and per-key rate limiting.";
+      inp.dispatchEvent(new Event("input"));
       inp.focus();
     }
+  });
+}
+if ($("idea-input")) {
+  $("idea-input").addEventListener("input", () => {
+    const hint = $("idea-transcript-hint");
+    if (!hint) return;
+    const len = $("idea-input").value.trim().length;
+    hint.classList.toggle("hidden", len < TRANSCRIPT_MIN_CHARS);
+  });
+}
+if ($("switch-to-transcript-btn")) {
+  $("switch-to-transcript-btn").addEventListener("click", () => {
+    const ideaEl = $("idea-input");
+    const trEl = $("transcript-input");
+    if (ideaEl && trEl) {
+      trEl.value = ideaEl.value;
+      if (typeof updateTranscriptStats === "function") updateTranscriptStats();
+    }
+    if (typeof setNewSpecInputMode === "function") setNewSpecInputMode("transcript");
   });
 }

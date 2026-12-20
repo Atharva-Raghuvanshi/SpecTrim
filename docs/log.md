@@ -1316,3 +1316,11 @@ TOTAL                                     788     78    90%
 Required test coverage of 80% reached. Total coverage: 90.10%
 226 passed, 2 warnings in 144.16s (0:02:24)
 ```
+
+
+## WP28 — Full 12-Section Spec UI, Speech Token Limits & Serverless BYOK SSE (2026-12-20)
+
+- **Token limits (`config/models.yaml`)**: Added explicit stage overrides under `single_model.stages` and `qwen_builder.stages` for `speech_spec` (`max_tokens: 8192`), `test_cases` (`max_tokens: 8192`), `diagrams` (`max_tokens: 4096`), and `lint` (`max_tokens: 4096`) to prevent 12-section JSON truncation and fallback to `master_spec_markdown`.
+- **Exports & Serverless SSE (`server/app/exports.py`, `server/app/main.py`)**: Updated `to_markdown()` to export `speech.spec_markdown`, BDD test cases, and Mermaid diagrams when present (and `user_flows` + `non_functional` for non-speech `master_spec`). Updated `GET /sessions/{session_id}/events` under `SERVERLESS_PIPELINE=true` to also accept `x-model-override` alongside `x-provider-api-key` when `app.state.ephemeral_keys` lacks the session.
+- **UI (`server/app/ui/{index.html,app.js,styles.css}`)**: Added `Specification` tab (default active when `d.speech.spec_markdown` exists) with safe Markdown-to-DOM rendering, `ON THIS PAGE` sticky anchor sidebar, Copy, and client-side Blob `Download .md`. Added `user_flows`, `non_functional`, and `validation.warnings` banner in `Specs`, auto-open + `View specification ->` button in `New spec`, and 80+ char transcript-mode hint in `Idea` mode.
+- **Tests**: Extended `server/tests/test_wp28.py` covering `to_markdown()`, `single_model` speech `max_tokens`, and serverless SSE BYOK header fallback. `ruff check --no-cache .`, `mypy server/app`, and `node --check server/app/ui/app.js` all passed.

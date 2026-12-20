@@ -5,6 +5,31 @@ from typing import Any
 
 
 def to_markdown(package: dict[str, Any]) -> str:
+    speech = package.get("speech") or {}
+    if isinstance(speech, dict) and speech.get("spec_markdown"):
+        parts = [speech["spec_markdown"].rstrip()]
+        test_cases = speech.get("test_cases") or []
+        if test_cases:
+            tc_lines = ["## BDD test cases", ""]
+            for tc in test_cases:
+                tc_lines += [
+                    f"### {tc['id']}: {tc['title']}",
+                    f"- Given: {tc['given']}",
+                    f"- When: {tc['when']}",
+                    f"- Then: {tc['then']}",
+                    "",
+                ]
+            parts.append("\n".join(tc_lines).rstrip())
+        diagrams = speech.get("diagrams") or {}
+        if isinstance(diagrams, dict):
+            if diagrams.get("flowchart"):
+                parts.append(f"## Flowchart\n\n```mermaid\n{diagrams['flowchart']}\n```")
+            if diagrams.get("er_diagram"):
+                parts.append(
+                    f"## Entity relationship diagram\n\n```mermaid\n{diagrams['er_diagram']}\n```"
+                )
+        return "\n\n".join(parts) + "\n"
+
     ms = package["master_spec"]
     lines = [f"# Spec v{package['version']}: {package['session_id']}", "", ms["summary"], ""]
     if ms.get("user_flows"):
@@ -14,6 +39,9 @@ def to_markdown(package: dict[str, Any]) -> str:
     for f in ms["features"]:
         lines.append(f"### {f['id']}: {f['title']}")
         lines += [f"- [ ] {a}" for a in f["acceptance"]] + [""]
+    if ms.get("non_functional"):
+        lines += ["## Non-functional requirements", ""]
+        lines += [f"- {n}" for n in ms["non_functional"]] + [""]
     if package.get("assumptions"):
         lines += ["## Assumptions", ""]
         for a in package["assumptions"]:
