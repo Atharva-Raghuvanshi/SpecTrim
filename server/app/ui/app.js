@@ -2470,9 +2470,20 @@ $("token-save").addEventListener("click", () => {
   $("token-input").value = "";
   refreshOverview();
 });
+function detectKeyProvider(apiKey) {
+  const k = String(apiKey || "").trim();
+  if (!k) return { label: "", model: null, ok: false };
+  if (k.startsWith("AIza")) return { label: "Gemini detected", model: "gemini/gemini-3.5-flash-lite", ok: true };
+  if (k.startsWith("gsk_")) return { label: "Groq detected", model: "groq/llama-3.1-8b-instant", ok: true };
+  if (k.startsWith("sk-ant-")) return { label: "Anthropic detected", model: "anthropic/claude-3-5-haiku-latest", ok: true };
+  if (k.startsWith("sk-")) return { label: "OpenAI detected", model: "openai/gpt-4o-mini", ok: true };
+  return { label: "Unknown format", model: null, ok: false };
+}
+
 function syncByokBadge() {
-  const hasKey = Boolean(sessionStorage.getItem("qo_byok_key"));
-  const model = sessionStorage.getItem("qo_byok_model") || "";
+  const key = (sessionStorage.getItem("qo_byok_key") || "").trim();
+  const hasKey = Boolean(key);
+  const model = (sessionStorage.getItem("qo_byok_model") || "").trim();
   const btn = $("byok-btn");
   const lbl = $("byok-btn-label");
   const st = $("byok-status");
@@ -2480,9 +2491,17 @@ function syncByokBadge() {
   if (lbl) lbl.textContent = hasKey ? "BYOK active" : "BYOK key";
   else if (btn) btn.textContent = hasKey ? "BYOK active" : "BYOK key";
   if (st) {
-    st.textContent = hasKey
-      ? `Key active in sessionStorage${model ? ` (${model})` : ""}.`
-      : "No BYOK key active.";
+    if (!hasKey) {
+      st.textContent = "No BYOK key active.";
+    } else {
+      const det = detectKeyProvider(key);
+      const pillCls = det.ok ? "status-pill ready" : "status-pill warn";
+      const pillText = model ? `Override: ${model}` : det.label;
+      st.replaceChildren(
+        document.createTextNode("Key active in sessionStorage "),
+        domEl("span", { class: pillCls, style: "margin-left:4px" }, pillText),
+      );
+    }
   }
 }
 const byokBtn = $("byok-btn");
@@ -2646,10 +2665,7 @@ function pgParseMessages(raw) {
 function pgInferModel(apiKey) {
   const saved = (sessionStorage.getItem("qo_byok_model") || "").trim();
   if (saved) return saved;
-  if (apiKey.startsWith("AIza")) return "gemini/gemini-3.5-flash-lite";
-  if (apiKey.startsWith("gsk_")) return "groq/llama-3.1-8b-instant";
-  if (apiKey.startsWith("sk-ant-")) return "anthropic/claude-3-5-haiku-latest";
-  return "openai/gpt-4o-mini";
+  return detectKeyProvider(apiKey).model;
 }
 
 function pgLoadPreset(key) {
@@ -2722,6 +2738,12 @@ async function runPlaygroundLive() {
   if (hint) hint.classList.add("hidden");
 
   const model = pgInferModel(apiKey);
+  if (!model) {
+    if (st) {
+      st.textContent = "Unrecognized key format — use a Gemini AI Studio (AIza…), Groq (gsk_…), or choose a provider/model in BYOK key settings.";
+    }
+    return;
+  }
   const rawMsgs = pgParseMessages($("pg-prompt-input") ? $("pg-prompt-input").value : "");
   const nonce = Math.random().toString(36).slice(2, 8);
   const msgs = rawMsgs.map((m, i) => (i === 0 && typeof m.content === "string"

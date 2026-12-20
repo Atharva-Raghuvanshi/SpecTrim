@@ -132,9 +132,9 @@ class LiteLLMGateway:
                     delay = self._base_delay * (2**attempt) + random.uniform(0, self._base_delay)
                     self._sleep(delay)
                     continue
-                from app.security import redact_secrets
+                from app.security import friendly_upstream_error
 
-                raise GatewayError(f"{type(exc).__name__}: {redact_secrets(str(exc))}") from exc
+                raise GatewayError(friendly_upstream_error(exc)) from exc
             latency_ms = int((time.perf_counter() - start) * 1000)
             try:
                 cost: float | None = float(litellm.completion_cost(completion_response=resp))

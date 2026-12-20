@@ -17,13 +17,27 @@ ALLOWED_BYOK_MODEL_PREFIXES = ("gemini/", "groq/", "openai/", "anthropic/")
 SENSITIVE_HEADERS = frozenset({"authorization", "x-api-key", "x-provider-api-key"})
 
 _PREFIX_SECRET_RE = re.compile(
-    r"(Bearer\s+|api[-_]?key\s*[:=]\s*)[^\s\"']+",
+    r"(Bearer\s+|api[-_]?key\s*[:=]\s*|key\s+provided\s*:\s*)[^\s\"',;]+",
     re.I,
 )
 _RAW_SECRET_RE = re.compile(
-    r"(AIza[0-9A-Za-z\-_]+|sk-ant-[0-9A-Za-z\-_]+|sk-[0-9A-Za-z\-_]+|gsk_[0-9A-Za-z\-_]+)",
+    r"(AIza[0-9A-Za-z\-_.*]+|AQ\.[0-9A-Za-z\-_.*]+|sk-ant-[0-9A-Za-z\-_.*]+|sk-[0-9A-Za-z\-_.*]+|gsk_[0-9A-Za-z\-_.*]+)",
     re.I,
 )
+KNOWN_KEY_PREFIXES = ("AIza", "gsk_", "sk-ant-", "sk-")
+UNKNOWN_KEY_FORMAT_MSG = (
+    "Unrecognized key format — use a Gemini AI Studio (AIza...), "
+    "Groq (gsk_...), or explicit provider/model setting."
+)
+AUTH_REJECTED_MSG = (
+    "API key rejected by provider — verify your key and selected model."
+)
+
+
+def is_known_api_key_prefix(api_key: str) -> bool:
+    """Return True when the API key starts with a recognized provider prefix."""
+    cleaned = api_key.strip()
+    return any(cleaned.startswith(p) for p in KNOWN_KEY_PREFIXES)
 
 
 def redact_secrets(text: str) -> str:
@@ -32,6 +46,26 @@ def redact_secrets(text: str) -> str:
         return text
     cleaned = _PREFIX_SECRET_RE.sub(r"\1[REDACTED]", str(text))
     return _RAW_SECRET_RE.sub("[REDACTED]", cleaned)
+
+
+def friendly_upstream_error(exc: BaseException) -> str:
+    """Return a safe, user-friendly message for upstream provider errors."""
+    raw = f"{type(exc).__name__}: {exc}"
+    lower = raw.lower()
+    if any(
+        tok in lower
+        for tok in (
+            "authenticationerror",
+            "incorrect api key",
+            "invalid api key",
+            "invalid_api_key",
+            "api_key_invalid",
+            "unauthorized",
+            "401",
+        )
+    ):
+        return AUTH_REJECTED_MSG
+    return redact_secrets(raw)[:200]
 
 
 def redact_headers(headers: Mapping[str, str]) -> dict[str, str]:

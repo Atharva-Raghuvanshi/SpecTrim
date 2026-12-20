@@ -204,7 +204,9 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
         except GatewayRateLimited as exc:
             raise HTTPException(429, redact_secrets(str(exc))) from exc
         except GatewayError as exc:
-            raise HTTPException(502, redact_secrets(str(exc))) from exc
+            from app.security import friendly_upstream_error
+
+            raise HTTPException(502, friendly_upstream_error(exc)) from exc
         await sessions.add_daily_spend(res.cost_usd or 0.0, tenant_id=tenant_id)
         get_logger("api").info(
             "speech_lint_completed",

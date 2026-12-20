@@ -32,7 +32,10 @@ from app.optimizer.chain import run_chain
 from app.optimizer.passes import _est_tokens
 from app.optimizer.policy import PROTECTED_HEADER, resolve_policy
 from app.security import (
+    UNKNOWN_KEY_FORMAT_MSG,
     derive_tenant_id,
+    friendly_upstream_error,
+    is_known_api_key_prefix,
     redact_secrets,
     require_bearer,
     resolve_byok_context,
@@ -91,6 +94,11 @@ async def _handle_chat(request: Request, api: str) -> Response:
         body = from_anthropic(raw_body)
     else:
         body = dict(raw_body)
+    if api_key and not model_override and not is_known_api_key_prefix(api_key):
+        return JSONResponse(
+            {"error": {"type": "invalid_api_key_format", "message": UNKNOWN_KEY_FORMAT_MSG}},
+            status_code=400,
+        )
     model = str(model_override or body.get("model") or DEFAULT_MODEL)
     session_id = request.headers.get("x-session-id")
     tokens_baseline_est = _est_tokens(json.dumps(body.get("messages", [])))
@@ -119,7 +127,13 @@ async def _handle_chat(request: Request, api: str) -> Response:
                 _raw_stream(payload, api_key),
                 media_type="text/event-stream",
             )
-        resp = _raw_completion(payload, api_key)
+        try:
+            resp = _raw_completion(payload, api_key)
+        except Exception as exc:  # noqa: BLE001 - redact upstream error
+            return JSONResponse(
+                {"error": {"type": "infra_error", "message": friendly_upstream_error(exc)}},
+                status_code=502,
+            )
         tokens_actual, cost_actual = proxy_gateway.raw_usage(resp)
         usage_info = proxy_gateway.raw_usage_breakdown(resp)
         await ledger.record(
@@ -206,9 +220,8 @@ async def _handle_chat(request: Request, api: str) -> Response:
         try:
             resp = _raw_completion({**body, "model": model}, api_key)
         except Exception as exc:  # noqa: BLE001 - transport error: infra, never quality
-            msg = redact_secrets(f"{type(exc).__name__}: {exc}")[:200]
             return JSONResponse(
-                {"error": {"type": "infra_error", "message": msg}},
+                {"error": {"type": "infra_error", "message": friendly_upstream_error(exc)}},
                 status_code=502,
             )
         tokens_actual, cost_actual = proxy_gateway.raw_usage(resp)
@@ -304,7 +317,7 @@ def build_proxy_router(app):  # type: ignore[no-untyped-def]
             )
         except GatewayError as exc:
             return JSONResponse(
-                {"ok": False, "error": redact_secrets(str(exc))[:200]}, status_code=502
+                {"ok": False, "error": friendly_upstream_error(exc)}, status_code=502
             )
         return JSONResponse({"ok": True, "model": res.model, "tenant_id": tenant_id})
 

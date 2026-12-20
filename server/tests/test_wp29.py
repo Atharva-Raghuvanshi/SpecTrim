@@ -14,8 +14,8 @@ def test_wp29_ui_html_and_js_hooks() -> None:
     index_html = (UI_DIR / "index.html").read_text(encoding="utf-8")
     app_js = (UI_DIR / "app.js").read_text(encoding="utf-8")
 
-    assert "styles.css?v=wp30" in index_html
-    assert "app.js?v=wp30" in index_html
+    assert "styles.css?v=wp31" in index_html
+    assert "app.js?v=wp31" in index_html
     assert 'id="newspec-stepper"' in index_html
     assert "Try a sample idea" in index_html
 
@@ -54,8 +54,8 @@ def test_wp29_ui_serves_v_wp29(fake_gateway, db_pool) -> None:
     with TestClient(app) as client:
         resp = client.get("/ui/")
         assert resp.status_code == 200
-        assert "styles.css?v=wp30" in resp.text
-        assert "app.js?v=wp30" in resp.text
+        assert "styles.css?v=wp31" in resp.text
+        assert "app.js?v=wp31" in resp.text
 
 
 @pytest.mark.usefixtures("db_pool")
